@@ -32,7 +32,7 @@ Under "share outside", add books and make a link. Blood Drop then opens a [Cloud
 ## Run it
 
 ```sh
-docker run -d -p 3002:3002 -v blood-drop:/data -e BINDERY_URL=http://bindery:8787 ghcr.io/thomascogez/blood-drop:0.1.0
+docker run -d -p 3002:3002 -v blood-drop:/data -e BINDERY_URL=http://bindery:8787 ghcr.io/thomascogez/blood-drop:0.2.0
 ```
 
 Open `http://<your server>:3002`. The page asks once for Bindery's key, which is in Bindery under Settings > General > Security.
@@ -67,4 +67,4 @@ DATA_DIR=data BINDERY_URL=http://localhost:8787 dist/blood-drop
 
 `scripts/smoke.sh IMAGE` tries a built image from end to end, with a stand-in for Bindery.
 
-Pushing a tag such as `v0.1.0` makes GitHub build the image on Intel and ARM machines, try both with that script, and publish them as `ghcr.io/thomascogez/blood-drop:0.1.0`.
+Pushing a tag such as `v0.2.0` makes GitHub build the image on Intel and ARM machines, try both with that script, and publish them as `ghcr.io/thomascogez/blood-drop:0.2.0`.
