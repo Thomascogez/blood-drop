@@ -21,53 +21,65 @@ fn place(look: Look, id: ui.Id) -> ui.Rect { look.win.rect_of(id) ?? ui.Rect { x
 
 fn books_id(s: State) -> ui.Id { list_id(s).child("books") }
 
-/// Book `n` of the `cols` wide grid.
-fn book_id(s: State, n: u64, cols: u64) -> ui.Id { books_id(s).child("r${(n - 1) / cols}").child("book$n") }
+/// How many times the page has `text`.
+fn shown(look: Look, text: str) -> u64 { words(look).split(text).len() - 1 }
 
-fn tray_id() -> ui.Id { root_id().child("tray") }
+/// The control a screen reader calls `name`, if the page has one.
+fn found(look: Look, name: str) -> Option<ui.engine.A11yNode> {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let gone: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let _ = look.win.a11y.pack_full(mut nodes, mut gone, mut bytes)
+    for n in nodes {
+        let said = std.bytes.to_str(bytes[n.label_at.to_u64()..(n.label_at + n.label_len).to_u64()]) ?? ""
+        if said == name { return .Some(n) }
+    }
+    .None
+}
 
-/// The page on the paper: beside the books when `wide`, under them otherwise.
-fn paper_id(wide: bool, name: str) -> ui.Id {
-    let paper = (if wide { tray_id() } else { tray_id().child("hold") }).child("paper")
-    if name == "links" { paper.child(name) } else { paper.child("screen").child(name) }
+/// Presses the control `name`, which must be there.
+fn press(mut s: State, name: str) {
+    let look = phone(s)
+    let there = found(look, name)
+    assert there is .Some(_)
+    if there is .Some(n) { look.win.input_with(mut s, .Activate { id: ui.Id { bits: n.id } }, draw, on) }
+}
+
+/// The box of the control `name`, or one off the page.
+fn box_of(look: Look, name: str) -> ui.Rect {
+    if found(look, name) is .Some(n) { place(look, ui.Id { bits: n.id }) } else { ui.Rect { x: -1.0, y: -1.0, w: 0.0, h: 0.0 } }
 }
 
 test "a book is sent by pressing it, and then says so" {
     let s = opened()
-    let look = phone(s)
-    assert words(look).contains("Send Book 2, A") && words(look).contains("http://umbrel.local:3002") && words(look).contains("open this on your reader")
-    look.win.input_with(mut s, .Activate { id: book_id(s, 2, 3).child("pick") }, draw, on)
-    assert s.is_sending(2) && words(phone(s)).contains("Sending Book 2, A")
+    assert words(phone(s)).contains("http://umbrel.local:3002") && words(phone(s)).contains("open this on your reader")
+    press(mut s, "Send Book 2, A")
+    assert s.is_sending(2) && found(phone(s), "Sending Book 2, A") is .Some(_)
     s.sending = []
     s.sessions = [sent("s1", [2], "")]
-    let after = phone(s)
-    assert words(after).contains("On your reader: Book 2, A") && words(after).contains("Take Book 2 off your reader")
-    let cross = paper_id(false, "page").child("at-s1").child("line").child("side").child("out")
-    assert place(after, cross).w == 44.0 && place(after, cross).h >= 44.0
-    after.win.input_with(mut s, .Activate { id: cross }, draw, on)
-    assert s.calls.len() > 0 && s.calls[s.calls.len() - 1].path == "/new/api/sessions/s1"
+    assert found(phone(s), "On your reader: Book 2, A") is .Some(_)
+    let cross = box_of(phone(s), "Take Book 2 off your reader")
+    assert cross.w >= 44.0 && cross.h >= 44.0
+    press(mut s, "Take Book 2 off your reader")
+    let calls = taken(mut s)
+    assert calls[calls.len() - 1].path == "/new/api/sessions/s1"
 }
 
 test "the other tab picks books for a link" {
     let s = opened()
+    press(mut s, "Share outside")
     let look = phone(s)
-    look.win.input_with(mut s, .Activate { id: tray_id().child("tabs").child("words").child("away").child("hit") }, draw, on)
-    let look = phone(s)
-    assert s.outside && words(look).contains("Add Book 2, A") && !words(look).contains("Send Book 2, A") && !words(look).contains("umbrel.local")
-    assert look.win.rect_of(tray_id().child("hold").child("go")) is .None
-    look.win.input_with(mut s, .Activate { id: book_id(s, 2, 3).child("pick") }, draw, on)
-    let _ = tell(mut s, .Press(4))
+    assert found(look, "Send Book 2, A") is .None && found(look, "Make a link") is .None && !words(look).contains("umbrel.local")
+    press(mut s, "Add Book 2, A")
+    press(mut s, "Add Book 4, A")
     s.uploads = [shared.Upload { id: "u1", name: "a.epub" }]
     let look = phone(s)
-    assert words(look).contains("Leave out Book 2, A") && words(look).contains("Take out a.epub")
+    assert found(look, "Leave out Book 2, A") is .Some(_) && words(look).contains("Take out a.epub")
     // The newest is on top, where a phone shows it.
-    let page = paper_id(false, "links")
-    assert place(look, page.child("in4")).y < place(look, page.child("in2")).y
-    look.win.input_with(mut s, .Activate { id: page.child("in4").child("side").child("out") }, draw, on)
+    assert box_of(look, "Take out Book 4").y < box_of(look, "Take out Book 2").y
+    press(mut s, "Take out Book 4")
     assert !s.has(4) && s.has(2)
-    let go = tray_id().child("hold").child("go").child("hit")
-    let look = phone(s)
-    look.win.input_with(mut s, .Activate { id: go }, draw, on)
+    press(mut s, "Make a link")
     assert s.creating
 }
 
@@ -81,9 +93,7 @@ test "a link is shown to copy, type and scan once the way in is open" {
     s.address = "https://four-random-words-here.trycloudflare.com"
     let look = phone(s)
     for part in ["four-random-words-here", ".trycloudflare.com/K7P4QX", "type code", "Copy the link to Book 2 and 1 more"] { assert words(look).contains(part) }
-    let share = paper_id(false, "links").child("share-s1")
-    assert place(look, share.child("scan").child("card").child("qr")).w >= 148.0
-    look.win.input_with(mut s, .Activate { id: share.child("copy").child("hit") }, draw, on)
+    press(mut s, "Copy the link to Book 2 and 1 more")
     let call = taken(mut s)[0]
     assert call.body == "https://four-random-words-here.trycloudflare.com/K7P4QX"
     // The answer stands on what was pressed.
@@ -105,16 +115,13 @@ test "covers fill the width on every screen" {
 test "only rows near the screen are drawn, in a list as tall as all of them" {
     let s = opened()
     let look = phone(s)
-    let row = plan(390.0, 844.0).row
-    let books = place(look, books_id(s))
     // 50 books, 3 to a row.
-    assert (books.h - 17.0 * row).abs() < 0.5
-    assert look.win.rect_of(book_id(s, 1, 3)) != .None
-    assert look.win.rect_of(book_id(s, 50, 3)) is .None
+    assert (place(look, books_id(s)).h - 17.0 * plan(390.0, 844.0).row).abs() < 0.5
+    assert words(look).contains("Send Book 1, A") && !words(look).contains("Send Book 50, A")
     s.first = 14
     let later = phone(s)
-    assert (place(later, book_id(s, 50, 3)).y - books.y - 16.0 * row).abs() < 0.5
-    assert later.win.rect_of(book_id(s, 1, 3)) is .None
+    assert !words(later).contains("Send Book 1, A") && words(later).contains("Send Book 50, A")
+    assert (place(later, books_id(s)).h - place(look, books_id(s)).h).abs() < 0.5
 }
 
 test "scrolling moves the drawn rows and asks for more near the end" {
@@ -143,12 +150,11 @@ test "a short list asks for more by itself" {
 
 test "a book without a cover gets one with its title" {
     let s = opened()
-    let look = phone(s)
-    let with = book_id(s, 2, 3).child("sheet").child("cover")
-    let without = book_id(s, 1, 3).child("sheet").child("cover")
-    assert look.win.rect_of(with.child("art")) != .None && look.win.rect_of(with.child("typed")) is .None
-    assert look.win.rect_of(without.child("art")) is .None && look.win.rect_of(without.child("typed")) != .None
-    assert place(look, with).w == place(look, without).w
+    s.books[0].title = "Alpha"
+    s.books[1].title = "Beta"
+    assert !s.books[0].cover && s.books[1].cover
+    // Its name for a screen reader, the title under it, and the one on the cover.
+    assert shown(phone(s), "Alpha") == 3 && shown(phone(s), "Beta") == 2
 }
 
 test "a long title takes two lines, then is shortened" {
@@ -183,7 +189,7 @@ test "each empty list has its own words" {
     s.sent = "zzz"
     assert words(phone(s)).contains("No book matches zzz.")
     s.loading = true
-    assert words(phone(s)).contains("Looking in Bindery") && phone(s).win.rect_of(list_id(s).child("none").child("blank0").child("b0")) != .None
+    assert words(phone(s)).contains("Looking in Bindery")
     s.loading = false
     s.trouble = "Can't reach Bindery at http://b"
     let all = words(phone(s))
@@ -201,35 +207,31 @@ test "the panel fits every screen, on both tabs, empty or full" {
             s.notice = "Book 3: Bindery no longer has its file."
         }
         for (w, h) in [(320.0f32, 568.0f32), (390.0, 844.0), (768.0, 1024.0), (844.0, 390.0), (1024.0, 600.0), (1280.0, 800.0), (1920.0, 1080.0)] {
-            let p = plan(w, h)
             let look = seen(s, w, h)
-            let tabs = place(look, tray_id().child("tabs"))
-            assert tabs.x > 0.0 && tabs.x + tabs.w <= w && tabs.h == TABS
-            let page = place(look, paper_id(p.wide, if side { "links" } else { "page" }))
-            assert page.w >= 190.0 && page.h >= 70.0 && page.y >= tabs.y + tabs.h && page.y + page.h <= h + 1.0
-            if side && (full || p.wide) {
-                let go = place(look, (if p.wide { tray_id() } else { tray_id().child("hold") }).child("go"))
-                assert go.h >= 44.0 && go.y >= page.y + page.h && go.y + go.h <= h
+            let must: Vec<str> = ["My reader", "Share outside", "add a file"]
+            if side && (full || plan(w, h).wide) { must.push("Make a link") }
+            for name in must {
+                let b = box_of(look, name)
+                assert b.x >= 0.0 && b.y >= 0.0 && b.h >= 44.0 && b.x + b.w <= w && b.y + b.h <= h
             }
+            // Room for books, and for what the tab shows.
             assert place(look, list_id(s)).h > SEND + 60.0
-            assert words(look).contains("add a file")
+            assert h - box_of(look, "My reader").y > TABS + 70.0
         }
     } }
 }
 
-test "a refused key is explained at its field" {
+test "a refused key is explained once, at its field" {
     let s = opened()
     s.bindery = "no_key"
     s.notice = "Bindery refused this key"
-    let look = phone(s)
-    assert look.win.rect_of(list_id(s).child("key").child("notice")) != .None
-    assert look.win.rect_of(tray_id().child("notice")) is .None
+    for look in [phone(s), desk(s)] { assert shown(look, "Bindery refused this key") == 1 }
 }
 
 test "two volumes of a series can be told apart on the reader" {
     let s = opened()
     s.sessions = [sent("s1", [2], "")]
     s.sessions[0].title = "Le Comte de Monte-Cristo, l'intégrale illustrée, tome 1"
-    let line = paper_id(false, "page").child("at-s1").child("line").child("sheet").child("face").child("words")
-    assert phone(s).win.rect_of(line.child("title1")) != .None
+    // Shown, and in the name of the line's cross.
+    assert shown(phone(s), "tome 1") == 2
 }

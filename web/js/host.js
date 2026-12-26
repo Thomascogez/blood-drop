@@ -1,5 +1,6 @@
 // Copied from Blood v0.0.23, pkg/ui/web/js (MIT). Changes for Blood Drop are marked `blood-drop:`.
-import { attach, touchScroll } from './bridge.js' // blood-drop
+import { attach } from './bridge.js' // blood-drop
+import { touchScroll } from './touch.js' // blood-drop
 import { EV, A11Y_ACT, ROLE, A11Y_FLAG, CTRL_OVERLAY, EDIT_OP, STRIDE } from './abi.js'
 import { bindEditor } from './editor.js'
 import { openWindow } from './window.js'

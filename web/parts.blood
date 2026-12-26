@@ -1,0 +1,79 @@
+/// The pieces the page is made of.
+namespace web
+
+fn picture(mut v: ui.View<Msg>, key: str, w: f32, h: f32, number: u32) { v.image(key, ui.Size { w, h }, ui.ImageId { raw: number }) }
+
+/// One line of text as wide as its place: Blood measures text a little narrower than browsers do.
+fn write(mut v: ui.View<Msg>, key: str, text: str, h: f32, font: ui.Font, color: ui.Color) {
+    let st = v.style(ui.Style { font, color: .Some(color) })
+    v.text_box(key, text, .Fill, .Fixed { pt: h }, st)
+}
+
+/// The largest size up to `most` at which `text` fits `room` in the monospace.
+fn mono_size(text: str, room: f32, most: f32) -> f32 {
+    let n: f32 = 0.0
+    for _ in text.chars() { n += 1.0 }
+    most.min(room / (n * 0.61))
+}
+
+/// Text on as many lines as it needs in `room` points.
+fn tell_all(mut v: ui.View<Msg>, key: str, text: str, size: f32, room: f32, color: ui.Color) {
+    v.col(key, ui.Box {}) { mut v =>
+        let i: u64 = 0
+        for l in wrap(text, size, room) {
+            write(mut v, "line$i", l, size * 1.4, ui.Font.sized(size, SANS), color)
+            i += 1
+        }
+    }
+}
+
+fn gap(mut v: ui.View<Msg>, key: str, h: f32) { v.spacer(key, .Fill, .Fixed { pt: h }) }
+
+fn rule(mut v: ui.View<Msg>, key: str, color: ui.Color) {
+    let st = v.style(ui.Style { bg: .Some(color) })
+    v.rect(key, ui.Box { style: st, w: .Fill, h: .Fixed { pt: 1.0 } })
+}
+
+fn block(mut v: ui.View<Msg>, key: str, label: str, w: ui.Sizing, h: f32, msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(panel()), hover_bg: .Some(hue(LIT)), pressed_bg: .Some(hue(PRESSED)), border_w: 1.0, border: .Some(edge()), color: .Some(bone())
+        font: ui.Font.aligned(14.0, MONO, .Center)
+    })
+    v.button_box(key, label, w, .Fixed { pt: h }, st, msg.clone())
+}
+
+/// Along the lower edge of something `w` by `h` that takes a while.
+fn bar(mut v: ui.View<Msg>, w: f32, h: f32) {
+    v.col("bar", ui.Box { pad: ui.Insets { left: 0.0, top: h - 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.decorative()
+        picture(mut v, "ink", w, 6.0, BUSY)
+    }
+}
+
+/// What to do, after a red mark.
+fn cue(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color) {
+    v.row(key, ui.Box { h: .Fixed { pt: 20.0 }, gap: 8.0, align: .Center }) { mut v =>
+        v.canvas_static("mark", ui.Size { w: 6.0, h: 9.0 }) { mut c =>
+            for i in 0..6u64 {
+                let x = i.to_f32() + 0.5
+                let half = 4.5 * (1.0 - x / 6.0)
+                c.line(ui.canvas.Pt.new(x, 4.5 - half), ui.canvas.Pt.new(x, 4.5 + half), ui.canvas.StrokeStyle { width: 1.2, ink: rose() })
+            }
+        }
+        write(mut v, "text", text, 20.0, ui.Font.sized(13.0, MONO), color)
+    }
+}
+
+fn field(mut v: ui.View<Msg>, key: str, label: str, value: str, send: (move str) -> Msg, hint: str, busy: f32) {
+    v.stack(key, ui.Box { h: .Fixed { pt: 44.0 } }) { mut v =>
+        let well = v.style(ui.Style { bg: .Some(panel()), border_w: 1.0, border: .Some(edge()) })
+        v.rect("well", ui.Box { style: well, w: .Fill, h: .Fill })
+        v.row("line", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+            v.decorative()
+            if value.is_empty() { write(mut v, "hint", hint, 24.0, ui.Font.sized(16.0, MONO), dim()) }
+        }
+        let typed = v.style(ui.Style { font: ui.Font { size_pt: 16.0, face: MONO, explicit_face: true, line_height: 24.0 }, color: .Some(bone()), bg: .Some(none()), pad: ui.Insets.xy(14.0, 0.0) })
+        if busy > 0.0 { bar(mut v, busy, 43.0) }
+        v.field("q", label, value, ui.FieldSpec { h: .Fill, style: typed }, send)
+    }
+}

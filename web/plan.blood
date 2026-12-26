@@ -1,0 +1,39 @@
+/// Where everything goes, by the size of the window.
+namespace web
+
+fn between(x: f32, low: f32, high: f32) -> f32 { x.max(low).min(high) }
+
+/// The height of the button under a cover.
+const SEND: f32 = 38.0
+
+const TABS: f32 = 44.0
+
+/// Where everything goes in a page `w` by `h`: the reader beside the books when `wide`, under them otherwise.
+@derive(Copy)
+struct Plan {
+    w: f32, h: f32, wide: bool
+    /// Too low for large words: the panel keeps only what is needed.
+    low: bool
+    /// The panel's width, `0` when it lies under the books.
+    side: f32
+    margin: f32
+    /// The width covers have, how many fit, and one cover's size, gap and row.
+    room: f32, cols: u64, cell: f32, between: f32, art: f32, row: f32
+}
+
+fn plan(w: f32, h: f32) -> Plan {
+    let wide = w >= 860.0 || (w >= 640.0 && w > h * 1.25)
+    let side = if wide { between(w * 0.3, 270.0, 420.0) } else { 0.0 }
+    let margin: f32 = if wide { 28.0 } else { 18.0 }
+    let room = w - side - 2.0 * margin
+    let gap: f32 = if w >= 640.0 { 24.0 } else { 16.0 }
+    let least: f32 = if w >= 640.0 { 130.0 } else if w >= 360.0 { 98.0 } else { 80.0 }
+    let fits = ((room + gap) / (least + gap)).to_u64()
+    let cols = if fits < 2 { 2u64 } else { fits }
+    let cell = (room - gap * (cols - 1).to_f32()) / cols.to_f32()
+    let art = (cell * 1.5).round()
+    Plan { w, h, wide, low: h < 560.0, side, margin, room, cols, cell, between: gap, art, row: art + SEND + 84.0 }
+}
+
+/// The panel's inner space above and below, beside the books.
+fn pad_of(p: Plan) -> f32 { if p.low { 14.0 } else { 28.0 } }

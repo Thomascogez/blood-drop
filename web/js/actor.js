@@ -1,56 +1,13 @@
 // The drop that lives on the page. It waits, walks about, gets bored, falls asleep, and can be poked,
 // picked up and thrown. It is decoration: nothing depends on it, and it knows nothing of the books.
-const BONE = '#e8e4d9', RED = '#e8203e', SHADE = '#8c0f26', INK = '#121211', WHITE = '#fffdf5'
-const TAU = Math.PI * 2
-const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x))
-const mix = (a, b, t) => a + (b - a) * t
+import { BONE as PAPER, INK as BLACK, RED as BLOOD } from './look.js'
+import { TAU, canvasOf, clamp, css, drop, mix, still } from './draw.js'
+import { alone } from './clock.js'
+import { Guest, pointer } from './pointer.js'
+
+const BONE = css(PAPER), RED = css(BLOOD), INK = css(BLACK), SHADE = '#8c0f26', WHITE = '#fffdf5'
 const any = list => list[Math.floor(Math.random() * list.length)]
 const between = (a, b) => a + Math.random() * (b - a)
-
-// Where the mouse or finger is on the page, and what it holds.
-export const pointer = { x: 0, y: 0, at: -1e9 }
-const actors = new Set()
-const spots = [] // other places that answer to the pointer
-let held = null
-let wake = () => {}
-
-// The page is drawn anew: who isn't drawn again has left.
-export function curtain() { for (const a of actors) a.on = false }
-
-// Follows the pointer over `surface`. `again` has the drops drawn again, or with `true` the page.
-export function watch(surface, again) {
-  wake = again
-  const place = e => {
-    const r = surface.getBoundingClientRect()
-    pointer.x = e.clientX - r.left; pointer.y = e.clientY - r.top; pointer.at = performance.now()
-  }
-  const seen = () => {
-    for (const q of spots) if (q.near(pointer.x, pointer.y)) return true
-    for (const a of actors) if (a.on) return true }
-  addEventListener('pointermove', e => {
-    place(e)
-    if (held) { e.stopPropagation(); held.drag() }
-    if (seen()) wake()
-  }, true)
-  addEventListener('pointerdown', e => {
-    place(e)
-    for (const a of actors) {
-      if (!a.under(pointer.x, pointer.y)) continue
-      e.stopPropagation(); e.preventDefault()
-      held = a; a.grab(); wake()
-      return
-    }
-    for (const q of spots) if (q.press(pointer.x, pointer.y)) wake(true)
-  }, true)
-  for (const kind of ['pointerup', 'pointercancel']) addEventListener(kind, e => {
-    if (!held) return
-    e.stopPropagation()
-    held.release(); held = null; wake()
-  }, true)
-}
-
-// Has `near` asked on every move and `press` on every press, with the place on the page.
-export function listen(near, press) { spots.push({ near, press }) }
 
 // What each kind of drop does with its time, and says.
 const PARTS = {
@@ -63,15 +20,43 @@ const POKES = ['hop', 'spin', 'burst', 'sneeze', 'hop', 'spin']
 const LASTS = { look: [1.4, 2.6], walk: [9, 9], clock: [3.2, 3.8], juggle: [4.5, 6], sneeze: [2.3, 2.3], wave: [2, 2.4], read: [7, 10], balance: [4.5, 5.5], seek: [1e9, 1e9], hop: [0.9, 0.9], spin: [1.2, 1.2], burst: [1.9, 1.9], dizzy: [2.2, 2.2], wake: [1, 1], sleep: [1e9, 1e9] }
 const BORED = 26, ASLEEP = 14 // seconds until it falls asleep, and then until the picture stands still
 
-export class Actor {
+export class Actor extends Guest {
   constructor(kind) {
-    Object.assign(this, { kind, part: PARTS[kind], x: null, y: 0, vx: 0, vy: 0, stretch: 1, stretchV: 0, turn: 1, mode: 'look', since: 1, until: 2.6, t: 1, act: 0, pokes: 0, words: '', wordsTill: 0, bits: [], calm: 0, eager: false, box: [0, 0, 0, 0], trail: [], drawn: -1e9, resting: false, on: false, goal: 0, seen: -1 })
+    super()
+    Object.assign(this, { kind, part: PARTS[kind], x: null, y: 0, vx: 0, vy: 0, stretch: 1, stretchV: 0, turn: 1, mode: 'look', since: 1, until: 2.6, t: 1, act: 0, pokes: 0, words: '', wordsTill: 0, bits: [], calm: 0, eager: false, box: [0, 0, 0, 0], trail: [], drawn: -1e9, resting: false, goal: 0, seen: -1 })
     this.pose = { lx: -0.46, ly: -0.16, rx: 0.46, ry: -0.16, lookX: 0, lookY: 0, lid: 0, mouth: 0.3, open: 0, lean: 0, sit: 0 }
-    actors.add(this)
   }
-  // Points on the page.
+
+  // It looks at the pointer, wherever that is.
+  near() { return true }
+  press(px, py) {
+    if (!this.under(px, py)) return false
+    this.grab()
+    return true
+  }
+  // `kind` is the part it plays now. `eager` is whether a book may be on its way.
+  picture(kind, eager, place, scale) {
+    const [, , w, h] = place, now = performance.now()
+    const fresh = this.comes()
+    if (fresh) this.enter(kind)
+    this.play(kind)
+    this.eager = eager; this.box = place
+    // Small steps, however long the last picture took.
+    let left = fresh ? 0.01 : Math.min(0.1, (now - this.drawn) / 1000)
+    if (still.matches) { left = this.k ? 0 : 0.01; Object.assign(this, { mode: kind === 'reading' ? 'read' : 'look', y: 0, vy: 0, wordsTill: 0 }) }
+    for (; left > 0; left -= 1 / 60) this.step(Math.min(left, 1 / 60), w, h)
+    this.drawn = now
+    if (this.canvas?.width !== Math.round(w * scale) || this.canvas.height !== Math.round(h * scale)) [this.canvas, this.c] = canvasOf(w, h, scale)
+    this.c.clearRect(0, 0, w, h)
+    this.draw(this.c)
+    this.resting = still.matches || this.asleep()
+    if (!this.resting) alone(30)
+    return this.canvas
+  }
+  enter(kind) { this.cast(kind); this.calm = 0; this.mode = 'look'; this.x = null; this.until = this.t + 1 }
+
+  // Whether the point of the page is on it.
   under(px, py) {
-    if (!this.on) return false
     const [bx, by, w, h] = this.box, k = this.k
     if (px < bx || px > bx + w || py < by || py > by + h || !k || this.mode === 'burst') return false
     return Math.hypot(px - bx - this.x, py - by - (this.floor - this.y - k * 0.4)) < Math.max(k * 0.55, 22)
@@ -387,13 +372,4 @@ export class Actor {
       c.fillStyle = BONE; c.beginPath(); c.moveTo(0, y); c.quadraticCurveTo(px * 0.6, y - up * 0.9, px, y - up - k * 0.03); c.lineTo(px, y - up - k * 0.03 - bh); c.quadraticCurveTo(px * 0.6, y - up * 0.9 - bh, 0, y - bh); c.closePath(); c.fill(); c.stroke()
     }
   }
-}
-
-// A drop `k` high that stands on `x`, `y`.
-export function drop(c, x, y, k) {
-  const r = k * 0.38, a = Math.asin(r / (k - r))
-  c.beginPath()
-  c.moveTo(x + k * 0.025, y - k * 0.975)
-  c.arc(x, y - r, r, -a, Math.PI + a)
-  c.lineTo(x - k * 0.025, y - k * 0.975); c.quadraticCurveTo(x, y - k, x + k * 0.025, y - k * 0.975)
 }

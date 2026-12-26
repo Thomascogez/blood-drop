@@ -1,0 +1,221 @@
+/// The library: covers with a button under each, the search over them, and what stands there without
+/// books.
+namespace web
+
+/// Rows drawn beyond each edge of the list.
+const SPARE: u64 = 2
+
+/// How close to the end of the list more books are asked for.
+const NEAR: f32 = 1000.0
+
+fn set_query(move s: str) -> Msg { .Query(s) }
+
+fn set_key(move s: str) -> Msg { .Key(s) }
+
+fn brand(mut v: ui.View<Msg>) {
+    v.row("brand", ui.Box { w: .Fixed { pt: 158.0 }, h: .Fixed { pt: 44.0 }, gap: 9.0, align: .Center }) { mut v =>
+        picture(mut v, "mark", 24.0, 44.0, NAME)
+        v.decorative()
+        write(mut v, "name", "blood drop", 30.0, ui.Font.sized(20.0, MONO), bone())
+        v.describe_heading()
+    }
+}
+
+/// Adds a file. `w` is the button's width.
+fn add_file(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    v.stack("adding", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+        block(mut v, "add", if s.adding { "adding" } else { "add a file" }, .Fill, h, .PickFile)
+        if s.adding { bar(mut v, w, h) }
+    }
+}
+
+fn header(s: State, p: Plan, mut v: ui.View<Msg>) {
+    let search = !s.needs_key()
+    // While Bindery looks, the field's lower edge shows it.
+    let finding = s.loading && s.list > 0
+    let found = if p.wide { p.room - 158.0 - 20.0 - (if p.low { 132.0 } else { 0.0 }) } else { p.room }
+    let hint = if s.list > 0 && s.sent.is_empty() && s.total > 1 { "search ${s.total} books" } else { "title or author" }
+    v.row("head", ui.Box { gap: if p.wide { 20.0 } else { 0.0 }, align: .Center, pad: ui.Insets.xy(p.margin, 0.0) }) { mut v =>
+        brand(mut v)
+        if p.wide && search { field(mut v, "search", "Search by title or author", s.query, set_query, hint, if finding { found } else { 0.0 }) } else { v.spacer("push", .Fill, .Fixed { pt: 1.0 }) }
+        if !p.wide || p.low { add_file(s, mut v, 112.0, 44.0) }
+    }
+    if !p.wide && search {
+        v.row("find", ui.Box { pad: ui.Insets { left: p.margin, top: 10.0, right: p.margin, bottom: 0.0 } }) { mut v =>
+            field(mut v, "search", "Search by title or author", s.query, set_query, hint, if finding { found } else { 0.0 })
+        }
+    }
+}
+
+/// The cover of a book that has none: its title and author on a shaded card.
+fn typed_cover(mut v: ui.View<Msg>, b: shared.Book, w: f32, h: f32) {
+    let kind = b.id % 3
+    let paper: u32 = match kind { 0 => BONE, 1 => 0x7d1426, _ => LIT }
+    let color = if kind == 0 { ink() } else { bone() }
+    let st = v.style(ui.Style { bg: .Some(hue(paper)) })
+    v.stack("typed", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: st }) { mut v =>
+        picture(mut v, "shade", w, h, if kind == 2 { SHADE_LIGHT } else { SHADE_DARK })
+        // On a thumbnail the words would be specks.
+        if w > 60.0 {
+            let side = (w * 0.09).round()
+            v.col("words", ui.Box { h: .Fill, pad: ui.Insets.xy(side, side) }) { mut v =>
+                let room = w - 2.0 * side
+                let size = between(w * 0.12, 12.0, 19.0)
+                let i: u64 = 0
+                for l in wrap(b.title, size, room) {
+                    if i < 5 { write(mut v, "t$i", fit(l, size, room), size * 1.2, ui.Font.sized(size, MEDIUM), color) }
+                    i += 1
+                }
+            }
+        }
+    }
+}
+
+/// A book's cover in its own colours.
+fn cover(mut v: ui.View<Msg>, b: shared.Book, w: f32, h: f32) {
+    if b.cover { picture(mut v, "art", w, h, (b.id & 0x3FFF_FFFF).to_u32()) } else { typed_cover(mut v, b, w, h) }
+}
+
+/// What the button under a cover says, what a screen reader calls it, and whether it is done.
+struct Label { word: str, spoken: str, done: bool, busy: bool }
+
+fn label_of(s: State, b: shared.Book) -> Label {
+    let name = if b.author.is_empty() { b.title.clone() } else { "${b.title}, ${b.author}" }
+    if s.outside {
+        let on = s.has(b.id)
+        return Label { word: if on { "ADDED" } else { "add" }, spoken: if on { "Leave out $name" } else { "Add $name" }, done: on, busy: false }
+    }
+    if s.is_sending(b.id) { Label { word: "sending", spoken: "Sending $name", done: false, busy: true } }
+    else if s.on_reader(b.id) { Label { word: "SENT", spoken: "On your reader: $name", done: true, busy: false } }
+    else { Label { word: "send", spoken: "Send $name", done: false, busy: false } }
+}
+
+/// A cover, the button that is its lower edge, and its name. All of it can be pressed. Whether it is
+/// pointed at and still to be sent.
+fn book_cell(s: State, p: Plan, b: shared.Book, mut v: ui.View<Msg>) -> bool {
+    let hoped = false
+    let label = label_of(s, b)
+    v.stack("book${b.id}", ui.Box { w: .Fixed { pt: p.cell }, h: .Fixed { pt: p.row } }) { mut v =>
+        let hit = v.style(ui.Style { bg: .Some(none()), color: .Some(none()) })
+        v.button_box("pick", label.spoken, .Fill, .Fixed { pt: p.art + SEND + 62.0 }, hit, .Press(b.id))
+        if label.busy || label.done && !s.outside { v.describe(ui.DISABLED, "") }
+        let over = v.is_hovered(v.last_id()) && !label.busy && !label.done
+        hoped = over
+        v.col("sheet", ui.Box { h: .Fill }) { mut v =>
+            v.decorative()
+            v.stack("cover", ui.Box { w: .Fixed { pt: p.cell }, h: .Fixed { pt: p.art } }) { mut v =>
+                let under = v.style(ui.Style { bg: .Some(hue(WELL)) })
+                v.rect("under", ui.Box { style: under, w: .Fill, h: .Fill })
+                cover(mut v, b, p.cell, p.art)
+            }
+            let st = v.style(ui.Style { bg: .Some(if over { hue(LIT) } else { panel() }), border_w: 1.0, border: .Some(if label.done { none() } else if over { bone() } else { edge() }) })
+            v.stack("send", ui.Box { h: .Fixed { pt: SEND } }) { mut v =>
+                // Red ink runs over it from the left once it is done.
+                let done = v.spring("ink", if label.done { 1.0 } else { 0.0 }, ui.motion.REFLOW)
+                if done < 0.98 { v.rect("under", ui.Box { style: st, w: .Fill, h: .Fill }) }
+                if done > 0.02 { picture(mut v, "marker", p.cell * done.min(1.0), SEND, MARKER) }
+                if label.busy { bar(mut v, p.cell, SEND) }
+                v.col("face", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+                    write(mut v, "word", label.word, 20.0, ui.Font.aligned(14.0, MONO, .Center), if done > 0.5 { black() } else if label.busy { dim() } else { hue(0xffffff) })
+                }
+            }
+            gap(mut v, "s0", 8.0)
+            let lines = wrap(b.title, 14.0, p.cell)
+            for i in 0..if lines.len() < 2 { lines.len() } else { 2 } {
+                let text = if i == 0 { fit(lines[0], 14.0, p.cell) } else { fit(std.text.join(lines[1..].to_vec(), " "), 14.0, p.cell) }
+                write(mut v, "title$i", text, 18.0, ui.Font.sized(14.0, MEDIUM), bone())
+            }
+            write(mut v, "author", fit(b.author, 13.0, p.cell), 17.0, ui.Font.sized(13.0, SANS), dim())
+        }
+    }
+    hoped
+}
+
+/// The rows of covers near the screen, in a column as tall as all of them. Whether one is pointed at.
+fn book_rows(s: State, p: Plan, mut v: ui.View<Msg>) -> bool {
+    let hoped = false
+    let count = s.books.len()
+    let rows = (count + p.cols - 1) / p.cols
+    let from = if s.first < rows { s.first } else { rows }
+    let end = from + (p.h / p.row).to_u64() + 2 * SPARE + 2
+    let to = if end < rows { end } else { rows }
+    v.col("books", ui.Box {}) { mut v =>
+        if from > 0 { gap(mut v, "above", from.to_f32() * p.row) }
+        for r in from..to {
+            v.row("r$r", ui.Box { h: .Fixed { pt: p.row }, gap: p.between }) { mut v =>
+                for i in r * p.cols..(r + 1) * p.cols { if i < count && book_cell(s, p, s.books[i], mut v) { hoped = true } }
+            }
+        }
+        if to < rows { gap(mut v, "below", (rows - to).to_f32() * p.row) }
+    }
+    hoped
+}
+
+/// Places for covers, while the first ones are fetched.
+fn blanks(p: Plan, mut v: ui.View<Msg>) {
+    for r in 0..(p.h / p.row).to_u64() + 1 {
+        v.row("blank$r", ui.Box { h: .Fixed { pt: p.row }, gap: p.between }) { mut v =>
+            v.decorative()
+            for i in 0..p.cols { picture(mut v, "b$i", p.cell, p.art + SEND, BLANK) }
+        }
+    }
+}
+
+fn key_form(s: State, p: Plan, mut v: ui.View<Msg>) {
+    let room = p.room.min(440.0)
+    v.col("key", ui.Box { w: .Fixed { pt: room } }) { mut v =>
+        if s.bindery == "bad_key" {
+            tell_all(mut v, "refused", "Bindery refused the key it had.", 22.0, room, bone())
+        } else { tell_all(mut v, "first", "Connect your Bindery library.", 22.0, room, bone()) }
+        gap(mut v, "s1", 12.0)
+        tell_all(mut v, "why", "To show your books, Blood Drop needs your Bindery key. In Bindery, open Settings > General > Security to find it.", 15.0, room, bone())
+        gap(mut v, "s2", 18.0)
+        field(mut v, "typed", "Bindery key", s.key, set_key, "Bindery key", if s.saving { room } else { 0.0 })
+        if !s.notice.is_empty() {
+            gap(mut v, "n0", 8.0)
+            tell_all(mut v, "notice", s.notice, 15.0, room, bone())
+        }
+        gap(mut v, "s3", 12.0)
+        block(mut v, "save", if s.saving { "trying it" } else { "save key" }, .Fixed { pt: 140.0 }, 48.0, .SaveKey)
+        gap(mut v, "s4", 24.0)
+    }
+}
+
+/// What stands where there are no books.
+fn no_books(s: State, p: Plan, mut v: ui.View<Msg>) {
+    v.col("none", ui.Box {}) { mut v =>
+        gap(mut v, "s0", 8.0)
+        if !s.trouble.is_empty() {
+            tell_all(mut v, "trouble", s.trouble, 18.0, p.room, bone())
+            gap(mut v, "s1", 16.0)
+            block(mut v, "retry", "try again", .Fixed { pt: 140.0 }, 48.0, .Retry)
+        } else if s.loading || s.list == 0 || s.next_offset != .None {
+            cue(mut v, "wait", "Looking in Bindery", dim())
+            gap(mut v, "s1", 14.0)
+            blanks(p, mut v)
+        }
+        else if s.books.is_empty() { tell_all(mut v, "empty", if s.sent.is_empty() { "Bindery has no ebooks yet." } else { "No book matches ${s.sent}." }, 18.0, p.room, bone()) }
+        if s.trouble.is_empty() && !s.loading && s.list > 0 && !s.sent.is_empty() && s.books.is_empty() {
+            gap(mut v, "s3", 12.0)
+            picture(mut v, "seeker", p.room.min(460.0), stage(p) + 20.0, SEEKER)
+            v.decorative()
+        }
+        gap(mut v, "s2", 24.0)
+    }
+}
+
+/// The books and what finds them. Whether one that can be sent is pointed at.
+fn library(s: State, p: Plan, mut v: ui.View<Msg>) -> bool {
+    let hoped = false
+    v.col("library", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: if p.wide && !p.low { 24.0 } else { 14.0 }, right: 0.0, bottom: 0.0 } }) { mut v =>
+        header(s, p, mut v)
+        gap(mut v, "s0", 14.0)
+        v.scroll("list${s.list}", ui.Box { h: .Fill, pad: ui.Insets { left: p.margin, top: 6.0, right: p.margin, bottom: 0.0 } }) { mut v =>
+            if s.needs_key() { key_form(s, p, mut v) } else {
+                hoped = book_rows(s, p, mut v)
+                if s.books.is_empty() || !s.trouble.is_empty() { no_books(s, p, mut v) }
+            }
+        }
+    }
+    hoped
+}

@@ -98,6 +98,8 @@ pub struct State {
 
 fn State.count(s: State) -> u64 { s.picked.len() + s.uploads.len() }
 fn State.ready(s: State) -> bool { s.count() > 0 && !s.creating }
+/// Whether something is on its way to the reader, or a link is being made.
+fn State.under_way(s: State) -> bool { !s.sending.is_empty() || s.creating }
 fn State.needs_key(s: State) -> bool { s.bindery == "no_key" || s.bindery == "bad_key" }
 fn State.has(s: State, book: u64) -> bool { s.picked.any({ b => b.id == book }) }
 fn State.is_sending(s: State, book: u64) -> bool { s.sending.any({ b => b.id == book }) }

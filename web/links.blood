@@ -1,0 +1,150 @@
+/// What is shared outside: what is picked for the next link, and the links there are.
+namespace web
+
+/// How often the way in is asked for before the page says that it takes too long.
+const PATIENCE: u64 = 25
+
+/// What the drop is up to while the way in is opened, after asking `tries` times.
+fn digging(tries: u64) -> str {
+    if tries < 2 { "Digging a tunnel" }
+    else if tries < 4 { "Going around a rock" }
+    else if tries < 6 { "Making way for a worm" }
+    else if tries < 9 { "Nearly out" }
+    else { "Still digging. Tough ground" }
+}
+
+/// The height of the scene over a link `room` wide.
+fn scene_height(room: f32) -> f32 { between(room * 0.38, 100.0, 140.0) }
+
+/// What is picked for the next link, then the links there are.
+fn outside_page(s: State, eager: bool, mut v: ui.View<Msg>, room: f32, h: f32) {
+    for i in 0..s.picked.len() {
+        let b = s.picked[s.picked.len() - 1 - i]
+        entry(mut v, on_black(), "in${b.id}", room, .Some(b.clone()), Words { title: b.title.clone(), under: b.author.clone(), spoken: "Take out ${b.title}" }, Cross { msg: .Some(.Press(b.id)), sure: false })
+    }
+    for u in s.uploads { entry(mut v, on_black(), "file-${u.id}", room, .None, Words { title: u.name.clone(), under: "added file", spoken: "Take out ${u.name}" }, Cross { msg: .Some(.DropUpload(u.id.clone())), sure: false }) }
+    if idle(s) {
+        gap(mut v, "h0", 6.0)
+        let about = "For someone who isn't on your Wi-Fi. A link works for a day, or until you stop it."
+        tell_all(mut v, "hint", about, 14.0, room, dim())
+        gap(mut v, "h1", 8.0)
+        cue(mut v, "how", "Add books, then make a link", bone())
+        let lines = wrap(about, 14.0, room).len()
+        drop_lives(mut v, DIGGER, room, h - 38.0 - lines.to_f32() * 19.6, eager)
+    }
+    for i in 0..s.shares.len() {
+        let x = s.shares[i]
+        let sure = s.doomed.what == x.id
+        let title = name_of(x)
+        v.col("share-${x.id}", ui.Box {}) { mut v =>
+            if i == 0 { picture(mut v, "scene", room, scene_height(room), if s.address.is_empty() { DIG } else { OUT }) }
+            if s.address.is_empty() {
+                if i == 0 {
+                    picture(mut v, "bar", room, 6.0, BUSY)
+                    gap(mut v, "g0", 10.0)
+                    if s.tries > PATIENCE { tell_all(mut v, "wait", "Cloudflare isn't opening a tunnel yet. It is asked again by itself. If this lasts, check that your server is online.", 14.0, room, bone()) }
+                    else { cue(mut v, "wait", digging(s.tries), bone()) }
+                }
+            } else {
+                gap(mut v, "g0", 10.0)
+                share_link(s, x, i == 0, mut v, room)
+            }
+            gap(mut v, "g1", 6.0)
+            entry(mut v, on_black(), "head", room, book_of(s, x), Words {
+                title: title.clone(), under: if sure { "Stop sharing? Press again" } else { x.ago.clone() }
+                spoken: if sure { "Really stop sharing $title" } else { "Stop sharing $title" }
+            }, Cross { msg: .Some(.Stop(x.id.clone())), sure })
+            gap(mut v, "g2", 18.0)
+        }
+    }
+}
+
+/// The address of `x`, all of it a button that copies it, and with `code` what to scan or type.
+fn share_link(s: State, x: shared.SessionSummary, code: bool, mut v: ui.View<Msg>, room: f32) {
+    let link = s.link(x)
+    let copied = s.copied.what == link
+    v.stack("copy", ui.Box { h: .Fixed { pt: 66.0 } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(black()), hover_bg: .Some(hue(WELL)), pressed_bg: .Some(hue(LIT)), border_w: 1.0, border: .Some(if copied { red() } else { edge() }), color: .Some(none()) })
+        v.button_box("hit", if copied { "Copied" } else { "Copy the link to ${name_of(x)}" }, .Fill, .Fill, st, .Copy(link.clone()))
+        let over = v.is_hovered(v.last_id())
+        v.col("face", ui.Box { h: .Fill, justify: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            v.decorative()
+            let host = s.address.strip_prefix("https://") ?? s.address
+            let name = host.strip_suffix(".trycloudflare.com") ?? host
+            let rest = if name.len() < host.len() { ".trycloudflare.com/${x.code}" } else { "/${x.code}" }
+            write(mut v, "name", name, 22.0, ui.Font.sized(mono_size(name, room - 24.0, 15.0), MONO), rose())
+            v.row("line", ui.Box { h: .Fixed { pt: 24.0 }, align: .Center }) { mut v =>
+                write(mut v, "rest", rest, 20.0, ui.Font.sized(mono_size(rest, room - 24.0 - 70.0, 13.0), MONO), bone())
+                // The answer to the press is where the press was.
+                let w: f32 = 66.0
+                let done = v.spring("ink", if copied { 1.0 } else { 0.0 }, ui.motion.SETTLE)
+                v.stack("word", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 24.0 } }) { mut v =>
+                    if done > 0.02 { picture(mut v, "ink", w * done.min(1.0), 24.0, MARKER) }
+                    v.col("face", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+                        write(mut v, "text", if copied { "COPIED" } else { "copy" }, 18.0, ui.Font.aligned(13.0, MONO, .Center), if done > 0.5 { black() } else if over { bone() } else { dim() })
+                    }
+                }
+            }
+        }
+    }
+    if !code { return }
+    gap(mut v, "l0", 10.0)
+    let beside: f32 = 76.0
+    let u = between(((room - beside - 10.0 - 24.0) / QR_SIDE.to_f32()).to_u64().to_f32(), 3.0, 5.0)
+    let card = u * QR_SIDE.to_f32() + 24.0
+    v.row("scan", ui.Box { gap: 10.0 }) { mut v =>
+        let paper = v.style(ui.Style { bg: .Some(bone()), pad: ui.Insets.xy(12.0, 12.0) })
+        v.col("card", ui.Box { w: .Fixed { pt: card }, h: .Fixed { pt: card }, style: paper }) { mut v => qr_code(mut v, link, u) }
+        v.col("typed", ui.Box {}) { mut v =>
+            write(mut v, "how", "scan, or", 18.0, ui.Font.sized(12.0, MONO), dim())
+            write(mut v, "how2", "type code", 18.0, ui.Font.sized(12.0, MONO), dim())
+            write(mut v, "code", x.code, 32.0, ui.Font.sized(mono_size(x.code, room - card - 10.0, 30.0), MONO), bone())
+        }
+    }
+}
+
+/// The QR code of `link`, its squares `u` wide.
+fn qr_code(mut v: ui.View<Msg>, link: str, u: f32) {
+    let dark = qr(link)
+    if dark.is_empty() { return }
+    let side = u * QR_SIDE.to_f32()
+    v.col("qr", ui.Box { w: .Fixed { pt: side } }) { mut v =>
+        v.decorative()
+        // A few rows at a time: one canvas takes 256 lines.
+        let at: u64 = 0
+        while at < QR_SIDE {
+            let end = if at + 8 < QR_SIDE { at + 8 } else { QR_SIDE }
+            v.canvas_static("part$at", ui.Size { w: side, h: (end - at).to_f32() * u }) { mut c =>
+                for y in at..end {
+                    let from: u64 = 0
+                    for x in 0..QR_SIDE + 1 {
+                        if x < QR_SIDE && dark[y * QR_SIDE + x] { continue }
+                        let line = ((y - at).to_f32() + 0.5) * u
+                        if x > from { c.line(ui.canvas.Pt.new(from.to_f32() * u, line), ui.canvas.Pt.new(x.to_f32() * u, line), ui.canvas.StrokeStyle { width: u, ink: ink() }) }
+                        from = x + 1
+                    }
+                }
+            }
+            at = end
+        }
+    }
+}
+
+/// The one red button, `w` by `h`.
+fn go(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let ready = s.ready()
+    v.stack("go", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(none()), border_w: 1.0, border: .Some(if ready { none() } else { edge() }), color: .Some(none()) })
+        v.button_box("hit", if s.creating { "Making a link" } else { "Make a link" }, .Fill, .Fill, st, .Create)
+        if !ready { v.describe(ui.DISABLED, "") }
+        let over = ready && v.is_hovered(v.last_id())
+        v.stack("face", ui.Box { h: .Fill }) { mut v =>
+            v.decorative()
+            if ready { picture(mut v, "ink", w, h, MARKER) }
+            if s.creating { bar(mut v, w, h) }
+            v.col("words", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+                write(mut v, "word", if s.creating { "making a link" } else if ready { "MAKE A LINK" } else { "make a link" }, 24.0, ui.Font.aligned(17.0, MONO, .Center), if over { hue(0xffffff) } else if ready { black() } else { dim() })
+            }
+        }
+    }
+}

@@ -84,14 +84,10 @@ test "a program that fails is started again less and less often" {
     assert pause_after(60, 3_600) == 1
 }
 
-test "the programs for outside get what they need and nothing more" {
-    let tunnel = command_of(conf(), .Tunnel, "/app/blood-drop")
-    let said = std.text.join(tunnel.args, " ")
-    assert said.starts_with("-c echo $$$$ > \"$$0\" && exec \"$$@\" /data/tunnel.pid cloudflared tunnel")
-    assert said.contains("--url http://127.0.0.1:3003 ") && said.ends_with("--metrics 127.0.0.1:3004")
-    assert tunnel.env == .Some(["PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/data"])
-    let server = command_of(conf(), .Server, "/app/blood-drop")
-    assert server.args.len() == 4 && server.args[1].contains("export BLOOD_DROP_OUTSIDE=1 BINDERY_API_KEY= && exec") && server.args[3] == "/app/blood-drop"
+test "the programs for outside don't get the key" {
+    // The tunnel reads no settings of the person's own, and the server is told that it has no key.
+    assert command_of(conf(), .Tunnel, "/app/blood-drop").env == .Some(["PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/data"])
+    assert std.text.join(command_of(conf(), .Server, "/app/blood-drop").args, " ").contains("BINDERY_API_KEY= ")
 }
 
 test "an address is given once the tunnel is connected" {

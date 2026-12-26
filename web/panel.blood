@@ -1,0 +1,243 @@
+/// The panel beside or under the books: the reader at home with what was sent to it, or what is
+/// shared outside.
+namespace web
+
+/// The height of one line of the panel.
+const ENTRY: f32 = 62.0
+
+/// Whether the panel has nothing but a sentence to show.
+fn idle(s: State) -> bool { if s.outside { s.count() == 0 && s.shares.is_empty() } else { s.sending.is_empty() && s.sessions.is_empty() } }
+
+/// The height of the place where a drop lives, on a phone.
+fn stage(p: Plan) -> f32 { between(p.h * 0.14, 72.0, 124.0) }
+
+/// How tall the panel under the books is, once it has settled.
+fn tall(s: State, p: Plan) -> f32 {
+    // The form for the key needs the room.
+    if s.needs_key() { return 196.0 }
+    if idle(s) { return stage(p) + (if s.outside { 158.0 } else { 182.0 }) }
+    if !s.outside { return between(p.h * 0.38, 210.0, 400.0) }
+    between(p.h * (if s.shares.is_empty() || s.count() > 0 { 0.46 } else { 0.66 }), 210.0, 560.0)
+}
+
+/// A drop's place, `w` wide and as high as what is `left`, if that is enough.
+fn drop_lives(mut v: ui.View<Msg>, who: u32, w: f32, left: f32, eager: bool) {
+    if left < 66.0 { return }
+    let h = left.min(190.0)
+    if left - h > 1.0 { gap(mut v, "above-drop", left - h) }
+    picture(mut v, "drop", w, h, if eager { who | EAGER } else { who })
+    v.decorative()
+}
+
+/// A line's words. `spoken` is the name its cross has for a screen reader.
+/// `busy` shows that it is under way, in place of what is `under`.
+struct Words { title: str, under: str, spoken: str, busy: bool = false }
+
+/// What a line's cross does, if it has one. It is in a warning colour once `sure`.
+struct Cross { msg: Option<Msg>, sure: bool }
+
+/// The colours of a line: on the reader's paper, or on the page's black.
+struct Tint { text: ui.Color, quiet: ui.Color, warn: ui.Color, over: ui.Color, rule: ui.Color }
+
+fn on_paper() -> Tint { Tint { text: ink(), quiet: soft(), warn: hue(0xb5122c), over: hue(0xd8d3c5), rule: ink() } }
+
+fn on_black() -> Tint { Tint { text: bone(), quiet: dim(), warn: rose(), over: hue(LIT), rule: hue(PRESSED) } }
+
+/// A line: a picture, two texts, and a cross.
+fn entry(mut v: ui.View<Msg>, tint: Tint, key: str, room: f32, book: Option<shared.Book>, words: Words, cross: Cross) {
+    let (h, art): (f32, f32) = (ENTRY, 48.0)
+    let thumb: f32 = 32.0
+    v.stack(key, ui.Box { h: .Fixed { pt: h } }) { mut v =>
+        if cross.msg is .Some(msg) {
+            let hit = v.style(ui.Style { bg: .Some(none()), hover_bg: .Some(tint.over), pressed_bg: .Some(tint.over), color: .Some(none()) })
+            v.row("side", ui.Box { h: .Fill }) { mut v =>
+                v.spacer("push", .Fill, .Fill)
+                v.button_box("out", words.spoken, .Fixed { pt: 44.0 }, .Fixed { pt: h - 2.0 }, hit, msg.clone())
+            }
+        }
+        v.col("sheet", ui.Box { h: .Fill }) { mut v =>
+            v.decorative()
+            v.row("face", ui.Box { h: .Fill, gap: 12.0, align: .Center }) { mut v =>
+                v.stack("cover", ui.Box { w: .Fixed { pt: thumb }, h: .Fixed { pt: art } }) { mut v =>
+                    if book is .Some(b) { cover(mut v, b, thumb, art) } else {
+                        v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => picture(mut v, "drop", 21.0, 28.0, DROP_ON_PAPER) }
+                    }
+                }
+                v.col("words", ui.Box {}) { mut v =>
+                    let left = room - thumb - 56.0
+                    let lines = wrap(words.title, 15.0, left)
+                    let warn = if cross.sure { tint.warn } else { tint.quiet }
+                    write(mut v, "title0", fit(if lines.is_empty() { "" } else { lines[0].clone() }, 15.0, left), 19.0, ui.Font.sized(15.0, MEDIUM), tint.text)
+                    // Volumes of a series differ at the end of their names, so the title goes before the rest.
+                    if lines.len() > 1 { write(mut v, "title1", fit(std.text.join(lines[1..].to_vec(), " "), 15.0, left), 19.0, ui.Font.sized(15.0, MEDIUM), tint.text) }
+                    if words.busy {
+                        gap(mut v, "s0", 7.0)
+                        picture(mut v, "bar", left, 6.0, BUSY)
+                    } else if lines.len() < 2 || cross.sure { write(mut v, "under", fit(words.under, 13.0, left), 17.0, ui.Font.sized(13.0, SANS), warn) }
+                }
+                v.stack("end", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 14.0 } }) { mut v =>
+                    if cross.msg is .Some(_) {
+                        v.canvas_static("cross", ui.Size { w: 14.0, h: 14.0 }) { mut c =>
+                            let st = ui.canvas.StrokeStyle { width: 1.5, ink: if cross.sure { tint.warn } else { tint.quiet }, caps: ui.CAP_ROUND }
+                            c.line(ui.canvas.Pt.new(2.0, 2.0), ui.canvas.Pt.new(12.0, 12.0), st)
+                            c.line(ui.canvas.Pt.new(12.0, 2.0), ui.canvas.Pt.new(2.0, 12.0), st)
+                        }
+                    }
+                }
+            }
+            rule(mut v, "rule", tint.rule)
+        }
+    }
+}
+
+/// What the panel holds, `w` by `h`: the drawn reader for home, or what is shared outside. The
+/// reader runs `past` the window's lower edge by that much.
+fn paper(s: State, eager: bool, mut v: ui.View<Msg>, w: f32, h: f32, past: f32) {
+    let inset: f32 = 12.0
+    let top: f32 = 6.0
+    let rim = rim(w)
+    let cut = past > 0.0
+    let chin = if cut { 0.0 } else { chin(h) }
+    v.stack("paper", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h + past } }) { mut v =>
+        if s.outside {
+            v.scroll("links", ui.Box { h: .Fixed { pt: h } }) { mut v =>
+                outside_page(s, eager, mut v, w, h - 10.0)
+                gap(mut v, "end", 10.0)
+            }
+            return
+        }
+        let st = v.style(ui.Style { bg: .Some(bone()) })
+        let room = w - 2.0 * (rim + inset)
+        v.stack("screen", ui.Box { h: .Fixed { pt: h - chin + past }, pad: ui.Insets { left: rim, top: rim, right: rim, bottom: 0.0 } }) { mut v =>
+            v.rect("glass", ui.Box { style: st, w: .Fill, h: .Fill })
+            v.scroll("page", ui.Box { h: .Fixed { pt: h - rim - chin }, pad: ui.Insets.xy(inset, top) }) { mut v =>
+                home_page(s, eager, mut v, room, h - rim - chin - 2.0 * top - 10.0)
+                gap(mut v, "end", 10.0)
+            }
+        }
+        // Its body has a hole where the screen is.
+        picture(mut v, "body", w, h + past, if cut { BODY_CUT } else { BODY })
+    }
+}
+
+/// What the reader at home shows, under the address to open there.
+fn home_page(s: State, eager: bool, mut v: ui.View<Msg>, room: f32, h: f32) {
+    gap(mut v, "a0", 4.0)
+    write(mut v, "open", "open this on your reader", 18.0, ui.Font.sized(mono_size("open this on your reader", room, 13.0), MONO), soft())
+    let size = mono_size(s.reader_url, room, 24.0)
+    write(mut v, "address", s.reader_url, size * 1.35, ui.Font.sized(size, MONO), ink())
+    gap(mut v, "a1", 6.0)
+    let head = 28.0 + size * 1.35 + 2.0
+    if idle(s) {
+        rule(mut v, "a2", ink())
+        gap(mut v, "a3", 8.0)
+        write(mut v, "hint", fit("Books you send land here.", 14.0, room), 20.0, ui.Font.sized(14.0, SANS), ink())
+        // Somebody is waiting for them.
+        drop_lives(mut v, WAITING, room, h - head - 36.0, eager)
+        return
+    }
+    rule(mut v, "a2", ink())
+    for i in 0..s.sending.len() {
+        let b = s.sending[s.sending.len() - 1 - i]
+        entry(mut v, on_paper(), "sending${b.id}", room, .Some(b.clone()), Words { title: b.title.clone(), under: "sending", spoken: "", busy: true }, Cross { msg: .None, sure: false })
+    }
+    for x in s.sessions {
+        let title = name_of(x)
+        v.stack("at-${x.id}", ui.Box { h: .Fixed { pt: ENTRY } }) { mut v =>
+            entry(mut v, on_paper(), "line", room, book_of(s, x), Words { title: title.clone(), under: x.ago.clone(), spoken: "Take $title off your reader" }, Cross { msg: .Some(.TakeOff(x.id.clone())), sure: false })
+            if s.landed.what == x.id {
+                v.col("fall", ui.Box { h: .Fill }) { mut v =>
+                    v.decorative()
+                    picture(mut v, "drop", room, ENTRY, LANDING)
+                }
+            }
+        }
+    }
+    drop_lives(mut v, READING, room, h - head - ENTRY * (s.sending.len() + s.sessions.len()).to_f32(), eager)
+}
+
+fn name_of(x: shared.SessionSummary) -> str { if x.files > 1 { "${x.title} and ${x.files - 1} more" } else { x.title.clone() } }
+
+/// The first book of `x`, if it is among those listed.
+fn book_of(s: State, x: shared.SessionSummary) -> Option<shared.Book> {
+    if x.books.is_empty() { return .None }
+    for b in s.books { if b.id == x.books[0] { return .Some(b.clone()) } }
+    .None
+}
+
+/// Two tabs: for the reader at home, and for somebody else. A line of red ink runs to the open one.
+fn tabs(s: State, mut v: ui.View<Msg>) {
+    let (first, second, apart): (f32, f32, f32) = (78.0, 112.0, 24.0)
+    v.stack("tabs", ui.Box { h: .Fixed { pt: TABS } }) { mut v =>
+        v.row("words", ui.Box { h: .Fill, gap: apart }) { mut v =>
+            for (key, word, w, side) in [("home", "MY READER", first, false), ("away", "SHARE OUTSIDE", second, true)] {
+                let on = s.outside == side
+                v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fill }) { mut v =>
+                    let st = v.style(ui.Style { bg: .Some(none()), color: .Some(none()) })
+                    v.button_box("hit", if side { "Share outside" } else { "My reader" }, .Fill, .Fill, st, .Side(side))
+                    v.describe_switch(on)
+                    let over = v.is_hovered(v.last_id())
+                    v.col("face", ui.Box { h: .Fill }) { mut v =>
+                        v.decorative()
+                        gap(mut v, "s0", 11.0)
+                        write(mut v, "word", word, 22.0, ui.Font.sized(14.0, MONO), if on || over { bone() } else { dim() })
+                        gap(mut v, "s1", 5.0)
+                        let line = v.style(ui.Style { bg: .Some(if on { none() } else { edge() }) })
+                        v.rect("line", ui.Box { style: line, w: .Fill, h: .Fixed { pt: 1.0 } })
+                    }
+                }
+            }
+        }
+        let x = v.spring("x", if s.outside { first + apart } else { 0.0 }, ui.motion.MORPH)
+        let w = v.spring("w", if s.outside { second } else { first }, ui.motion.MORPH)
+        v.col("ink", ui.Box { pad: ui.Insets { left: x.max(0.0), top: 36.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.decorative()
+            picture(mut v, "line", w, 5.0, LINE)
+        }
+    }
+}
+
+fn beside(s: State, p: Plan, eager: bool, mut v: ui.View<Msg>) {
+    let pad = pad_of(p)
+    let st = v.style(ui.Style { bg: .Some(panel()), pad: ui.Insets.xy(28.0, pad) })
+    let room = p.side - 56.0
+    // The notice's lines are always kept free, so that the paper never changes size.
+    let below = (if p.low { 40.0 } else { 118.0 }) + (if s.outside { 64.0 } else { 0.0 })
+    let free = p.h - 2.0 * pad - TABS - 14.0 - below
+    v.col("tray", ui.Box { w: .Fixed { pt: p.side }, h: .Fill, style: st }) { mut v =>
+        tabs(s, mut v)
+        gap(mut v, "s0", 14.0)
+        paper(s, eager, mut v, room, if s.outside { free } else { free.min(room * 1.4) }, 0.0)
+        gap(mut v, "s1", 8.0)
+        if !s.notice.is_empty() && !s.needs_key() { tell_all(mut v, "notice", s.notice, if p.low { 12.0 } else { 14.0 }, room, bone()) }
+        v.spacer("push", .Fill, .Fill)
+        if !p.low { add_file(s, mut v, room, 48.0) }
+        if s.outside {
+            gap(mut v, "s2", 12.0)
+            go(s, mut v, room, 52.0)
+        }
+    }
+}
+
+fn under(s: State, p: Plan, eager: bool, mut v: ui.View<Msg>) {
+    let h = v.spring("tall", tall(s, p), ui.motion.REFLOW)
+    let st = v.style(ui.Style { bg: .Some(panel()) })
+    let room = p.w - 2.0 * p.margin
+    let press: f32 = if s.outside && s.count() > 0 { 64.0 } else { 0.0 }
+    v.col("tray", ui.Box { style: st, pad: ui.Insets.xy(p.margin, 0.0) }) { mut v =>
+        if !s.notice.is_empty() && !s.needs_key() {
+            gap(mut v, "n0", 12.0)
+            tell_all(mut v, "notice", s.notice, 15.0, room, bone())
+        }
+        gap(mut v, "s0", 10.0)
+        tabs(s, mut v)
+        gap(mut v, "s1", 10.0)
+        v.col("hold", ui.Box { h: .Fixed { pt: h - TABS - 20.0 }, align: .Center }) { mut v =>
+            paper(s, eager, mut v, room.min(560.0), h - TABS - 20.0 - press, if press == 0.0 { 24.0 } else { 0.0 })
+            if press > 0.0 {
+                gap(mut v, "s2", 6.0)
+                go(s, mut v, room.min(560.0), 50.0)
+            }
+        }
+    }
+}

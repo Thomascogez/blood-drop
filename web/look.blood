@@ -1,0 +1,64 @@
+/// What the page and its pictures share. The build gives the constants here to the page's scripts
+/// (`look.js`) and to `page.html`.
+namespace web
+
+// Print on black, print on the reader's paper, grounds, and red ink. `ROSE` is the red that words can
+// have on black.
+const BONE: u32 = 0xe8e4d9
+const DIM: u32 = 0x9c978b
+const INK: u32 = 0x121211
+const SOFT: u32 = 0x57534a
+const BLACK: u32 = 0x0c0c0b
+const PANEL: u32 = 0x151513
+const EDGE: u32 = 0x716c62
+const RED: u32 = 0xe8203e
+const ROSE: u32 = 0xff4057
+const LIT: u32 = 0x2a2925
+const PRESSED: u32 = 0x3a3833
+const WELL: u32 = 0x1d1c1a
+
+// The drawn reader: its rim as a share of its width, at most so many points, and its chin as a share of its height.
+const RIM: f32 = 0.055
+const RIM_MOST: f32 = 20.0
+const CHIN: f32 = 0.13
+
+// Pictures the scripts draw, by number. A cover's number is its book's, and lower than these.
+const PICTURES: u32 = 0xFFFF_FF00
+const BODY: u32 = 0xFFFF_FF02
+const BODY_CUT: u32 = 0xFFFF_FF03
+const DROP_ON_PAPER: u32 = 0xFFFF_FF05
+const SHADE_LIGHT: u32 = 0xFFFF_FF06
+const SHADE_DARK: u32 = 0xFFFF_FF07
+const DIG: u32 = 0xFFFF_FF10
+const OUT: u32 = 0xFFFF_FF11
+const BUSY: u32 = 0xFFFF_FF12
+const BLANK: u32 = 0xFFFF_FF13
+const MARKER: u32 = 0xFFFF_FF14
+const LINE: u32 = 0xFFFF_FF15
+const LANDING: u32 = 0xFFFF_FF17
+const WAITING: u32 = 0xFFFF_FF18
+const READING: u32 = 0xFFFF_FF1A
+const DIGGER: u32 = 0xFFFF_FF1C
+const SEEKER: u32 = 0xFFFF_FF1E
+const NAME: u32 = 0xFFFF_FF1F
+/// Added to the number of a drop that lives here while a book may be on its way to it.
+const EAGER: u32 = 0x40
+
+const SANS: u8 = 0
+const MEDIUM: u8 = 1
+const MONO: u8 = 4
+
+fn hue(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+fn bone() -> ui.Color { hue(BONE) }
+fn dim() -> ui.Color { hue(DIM) }
+fn ink() -> ui.Color { hue(INK) }
+fn soft() -> ui.Color { hue(SOFT) }
+fn black() -> ui.Color { hue(BLACK) }
+fn panel() -> ui.Color { hue(PANEL) }
+fn edge() -> ui.Color { hue(EDGE) }
+fn red() -> ui.Color { hue(RED) }
+fn rose() -> ui.Color { hue(ROSE) }
+fn none() -> ui.Color { ui.Color.clear() }
+
+fn rim(w: f32) -> f32 { (w * RIM).round().min(RIM_MOST) }
+fn chin(h: f32) -> f32 { (h * CHIN).round() }
