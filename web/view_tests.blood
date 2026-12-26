@@ -77,7 +77,7 @@ test "a link is shown to copy, type and scan once the way in is open" {
     let look = phone(s)
     assert words(look).contains("Digging a tunnel") && words(look).contains("Book 2 and 1 more") && !words(look).contains("K7P4QX")
     s.tries = 26
-    assert words(phone(s)).contains("takes too long")
+    assert words(phone(s)).contains("asked again by itself")
     s.address = "https://four-random-words-here.trycloudflare.com"
     let look = phone(s)
     for part in ["four-random-words-here", ".trycloudflare.com/K7P4QX", "type code", "Copy the link to Book 2 and 1 more"] { assert words(look).contains(part) }

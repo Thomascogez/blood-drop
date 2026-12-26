@@ -26,6 +26,7 @@ Under "share outside", add books and make a link. Blood Drop then opens a [Cloud
 - Through it, only the books of a link can be reached, by whoever has its code. The library, the reader's page and Bindery can't.
 - After 60 wrong codes in a minute, no code is accepted until the minute is over.
 - It closes when you stop sharing the last link, or after 24 hours. After a restart, or if the tunnel drops, the address changes and the page shows the new one.
+- Cloudflare limits how often one address may open such tunnels. When it refuses, Blood Drop asks again, less and less often.
 - The books pass through Cloudflare, which offers this without any promise that it stays up. Until you share something, nothing connects to it.
 
 ## Run it

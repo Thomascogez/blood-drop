@@ -1,5 +1,6 @@
 // Copied from Blood v0.0.23, pkg/ui/web/js (MIT). Changes for Blood Drop are marked `blood-drop:`.
-import { picture } from './print.js' // blood-drop
+import { curtain } from './actor.js'
+import { living, onAct, picture } from './print.js' // blood-drop
 import {
   STRIDE, QUAD, QUAD_KIND, STROKE, STROKE_KIND, CAP_ROUND, CAP_DASH, RUN, CLIP, BINDING, FACE, ROLE,
   CTRL_OVERLAY, QUAD_OVERLAY, QUAD_CLIP_INDEX, QUAD_FIELD_MARK, QUAD_OVERLAY_BAND_SHIFT, QUAD_OVERLAY_BAND_MASK, RUN_BANDED, RUN_CLIP_INDEX, RUN_OVERLAY, NO_CLIP,
@@ -869,7 +870,32 @@ const IMAGE = Object.freeze({ rect: 0, clip: 16, tint: 48, id: 56, flags: 60 })
 const IMAGE_OVERLAY = 4
 const IMAGE_CLIP_INDEX = 32
 // Pictures lie under the texts.
+// The drops that live on the page: where each is, and what is behind it.
+const stages = new Map()
+onAct(() => {
+  for (const [id, { ink, scale, x, y, w, h, bounds, radii, behind }] of stages) {
+    const image = picture(id, x, y, w, h, scale)
+    ink.save()
+    ink.setTransform(scale, 0, 0, scale, 0, 0)
+    reset2dPaintState(ink)
+    if (clip(ink, bounds, radii) !== 'empty') {
+      ink.clearRect(x, y, w, h)
+      ink.drawImage(behind.canvas, behind.x / scale, behind.y / scale, behind.canvas.width / scale, behind.canvas.height / scale)
+      ink.drawImage(image, x, y, w, h)
+    }
+    ink.restore()
+  }
+})
+function copyOf(canvas, x, y, w, h) {
+  const at = { x: Math.floor(x), y: Math.floor(y), canvas: document.createElement('canvas') }
+  at.canvas.width = Math.ceil(x + w) - at.x; at.canvas.height = Math.ceil(y + h) - at.y
+  at.canvas.getContext('2d').drawImage(canvas, -at.x, -at.y)
+  return at
+}
+
 function images(ink, frame, scale) {
+  stages.clear()
+  curtain()
   const count = validCount(frame.images, frame.imageCount, STRIDE.image)
   if (!count) return
   const clipCount = validCount(frame.clips, frame.clipCount, STRIDE.clip)
@@ -881,7 +907,8 @@ function images(ink, frame, scale) {
     const f = at => d.getFloat32(p + at, true)
     const [x, y, w, h] = [0, 4, 8, 12].map(o => f(IMAGE.rect + o))
     if (!(w > 0 && h > 0)) continue
-    const image = picture(d.getUint32(p + IMAGE.id, true), w, h, scale)
+    const id = d.getUint32(p + IMAGE.id, true)
+    const image = picture(id, x, y, w, h, scale)
     if (!image) continue
     let bounds = [0, 4, 8, 12].map(o => f(IMAGE.clip + o)), radii = null
     if (flags & IMAGE_CLIP_INDEX) {
@@ -891,6 +918,7 @@ function images(ink, frame, scale) {
     }
     ink.save()
     reset2dPaintState(ink)
+    if (living(id)) stages.set(id, { ink, scale, x, y, w, h, bounds, radii, behind: copyOf(ink.canvas, x * scale, y * scale, w * scale, h * scale) })
     if (clip(ink, bounds, radii) !== 'empty') {
       ink.globalAlpha = Math.min(Math.max(decodeHalf(d.getUint16(p + IMAGE.tint + 6, true)), 0), 1)
       ink.drawImage(image, x, y, w, h)

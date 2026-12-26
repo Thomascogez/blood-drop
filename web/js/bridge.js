@@ -1,5 +1,7 @@
 // Carries the Blood page's requests to the server and its replies back, loads cover images, and
 // turns touch drags into scrolling. It holds no application logic.
+import { watch } from './actor.js'
+import { act } from './print.js'
 
 const CHANGE = { 'X-Blood-Drop': '1' }
 const MAX_COVERS = 200
@@ -9,10 +11,14 @@ const covers = new Map() // image id -> { image: HTMLImageElement, ready: boolea
 let waiting = []
 let loading = 0
 let repaint = () => {}
-let planned = 0
+let planned = 0, due = 0
 // Draws the page again in `ms`, for pictures that move.
 export function soon(ms) {
-  planned ||= setTimeout(() => { planned = 0; repaint() }, ms)
+  const at = performance.now() + ms
+  if (planned && due <= at) return
+  clearTimeout(planned)
+  due = at
+  planned = setTimeout(() => { planned = 0; repaint() }, ms)
 }
 
 function loadNext() {
@@ -135,6 +141,7 @@ export function attach(ui, step, paint, say) {
     queued = true
     requestAnimationFrame(() => { queued = false; paint() })
   }
+  watch(document.getElementById('surface'), page => page ? repaint() : act(0))
   document.getElementById('boot')?.remove()
   ui.deliver(JSON.stringify({ id: 0, status: 0, body: '' })) // the page is open
   return function pump() {

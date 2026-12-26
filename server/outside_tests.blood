@@ -72,6 +72,18 @@ test "guessing codes is cut off for the rest of the minute" {
     }
 }
 
+test "a program that fails is started again less and less often" {
+    let pause: u64 = 1
+    let seen: Vec<u64> = []
+    for _ in 0..6u64 {
+        pause = pause_after(pause, 2)
+        seen.push(pause)
+    }
+    assert seen == [5, 10, 20, 40, 60, 60]
+    // One that ran for a while just lost its connection.
+    assert pause_after(60, 3_600) == 1
+}
+
 test "the programs for outside get what they need and nothing more" {
     let tunnel = command_of(conf(), .Tunnel, "/app/blood-drop")
     let said = std.text.join(tunnel.args, " ")

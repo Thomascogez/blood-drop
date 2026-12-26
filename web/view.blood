@@ -12,14 +12,20 @@ const BODY_CUT: u32 = 0xFFFF_FF03
 const DROP_ON_PAPER: u32 = 0xFFFF_FF05
 const SHADE_LIGHT: u32 = 0xFFFF_FF06
 const SHADE_DARK: u32 = 0xFFFF_FF07
-/// Those that `web/js/scene.js` moves: the drop digging, coming out, reading and landing, red running
+/// Those that `web/js/scene.js` moves: the drop digging, coming out and landing, red running
 /// over hatching, and the place of a cover that isn't here yet.
 const DIG: u32 = 0xFFFF_FF10
 const OUT: u32 = 0xFFFF_FF11
 const BUSY: u32 = 0xFFFF_FF12
 const BLANK: u32 = 0xFFFF_FF13
-const READING: u32 = 0xFFFF_FF16
 const LANDING: u32 = 0xFFFF_FF17
+/// The drops that live here (`web/js/actor.js`). Each has a second picture, one higher, for when a book
+/// may be on its way to it.
+const WAITING: u32 = 0xFFFF_FF18
+const READING: u32 = 0xFFFF_FF1A
+const DIGGER: u32 = 0xFFFF_FF1C
+const SEEKER: u32 = 0xFFFF_FF1E
+const NAME: u32 = 0xFFFF_FF1F
 /// Red ink: a block with worn edges, and a line.
 const MARKER: u32 = 0xFFFF_FF14
 const LINE: u32 = 0xFFFF_FF15
@@ -109,24 +115,10 @@ fn tell_all(mut v: ui.View<Msg>, key: str, text: str, size: f32, room: f32, colo
 
 fn gap(mut v: ui.View<Msg>, key: str, h: f32) { v.spacer(key, .Fill, .Fixed { pt: h }) }
 
-/// The mark: a drop `h` points tall.
-fn mark(mut v: ui.View<Msg>, key: str, h: f32, color: ui.Color) {
-    let u = h / 100.0
-    v.canvas_static(key, ui.Size { w: 76.0 * u, h }) { mut c =>
-        // Discs that grow from the tip to the belly: strokes too short to see, with round ends.
-        for i in 0..28u64 {
-            let t = (i + 1).to_f32() / 28.0
-            let r = 38.0 * t
-            let y = 1.0 + 61.0 * t
-            c.line(ui.canvas.Pt.new(38.0 * u, y * u), ui.canvas.Pt.new(38.0 * u + 0.01, y * u), ui.canvas.StrokeStyle { width: 2.0 * r * u, ink: color, caps: ui.CAP_ROUND })
-        }
-    }
-    v.decorative()
-}
-
 fn brand(mut v: ui.View<Msg>) {
     v.row("brand", ui.Box { w: .Fixed { pt: 158.0 }, h: .Fixed { pt: 44.0 }, gap: 9.0, align: .Center }) { mut v =>
-        mark(mut v, "mark", 24.0, red())
+        picture(mut v, "mark", 24.0, 44.0, NAME)
+        v.decorative()
         write(mut v, "name", "blood drop", 30.0, ui.Font.sized(20.0, MONO), bone())
         v.describe_heading()
     }
@@ -352,6 +344,11 @@ fn no_books(s: State, p: Plan, mut v: ui.View<Msg>) {
             blanks(p, mut v)
         }
         else if s.books.is_empty() { tell_all(mut v, "empty", if s.sent.is_empty() { "Bindery has no ebooks yet." } else { "No book matches ${s.sent}." }, 18.0, p.room, bone()) }
+        if s.trouble.is_empty() && !s.loading && s.list > 0 && !s.sent.is_empty() && s.books.is_empty() {
+            gap(mut v, "s3", 12.0)
+            picture(mut v, "seeker", p.room.min(460.0), stage(p) + 20.0, SEEKER)
+            v.decorative()
+        }
         gap(mut v, "s2", 24.0)
     }
 }
@@ -359,11 +356,39 @@ fn no_books(s: State, p: Plan, mut v: ui.View<Msg>) {
 /// Whether the panel has nothing but a sentence to show.
 fn idle(s: State) -> bool { if s.outside { s.count() == 0 && s.shares.is_empty() } else { s.sending.is_empty() && s.sessions.is_empty() } }
 
+/// The height of the place where a drop lives, on a phone.
+fn stage(p: Plan) -> f32 { between(p.h * 0.14, 72.0, 124.0) }
+
 /// How tall the panel under the books is, once it has settled.
 fn tall(s: State, p: Plan) -> f32 {
-    if idle(s) { return if s.outside { 172.0 } else { 236.0 } }
+    // The form for the key needs the room.
+    if s.needs_key() { return 196.0 }
+    if idle(s) { return stage(p) + (if s.outside { 158.0 } else { 182.0 }) }
     if !s.outside { return between(p.h * 0.38, 210.0, 400.0) }
     between(p.h * (if s.shares.is_empty() || s.count() > 0 { 0.46 } else { 0.66 }), 210.0, 560.0)
+}
+
+/// Whether a book is on its way to the drop, or may be: the pointer is on one.
+fn hoping(s: State, mut v: ui.View<Msg>) -> bool {
+    if !s.sending.is_empty() || s.creating { return true }
+    let p = plan(v.vp().w, v.vp().h)
+    let cols = p.cols
+    let end = (s.first + (p.h / p.row).to_u64() + 2 * SPARE + 2) * cols
+    for i in s.first * cols..if end < s.books.len() { end } else { s.books.len() } {
+        let b = s.books[i].id
+        if s.on_reader(b) && !s.outside { continue }
+        if v.is_hovered(list_id(s).child("books").child("r${i / cols}").child("book$b").child("pick")) { return true }
+    }
+    false
+}
+
+/// A drop's place, `w` wide and as high as what is `left`, if that is enough.
+fn drop_lives(s: State, mut v: ui.View<Msg>, who: u32, w: f32, left: f32) {
+    if left < 66.0 { return }
+    let h = left.min(190.0)
+    if left - h > 1.0 { gap(mut v, "above-drop", left - h) }
+    picture(mut v, "drop", w, h, if hoping(s, mut v) { who + 1 } else { who })
+    v.decorative()
 }
 
 /// The panel's inner space above and below, beside the books.
@@ -449,7 +474,7 @@ fn paper(s: State, mut v: ui.View<Msg>, w: f32, h: f32, cut: bool) {
     v.stack("paper", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h + past } }) { mut v =>
         if s.outside {
             v.scroll("links", ui.Box { h: .Fixed { pt: h } }) { mut v =>
-                outside_page(s, mut v, w)
+                outside_page(s, mut v, w, h - 10.0)
                 gap(mut v, "end", 10.0)
             }
             return
@@ -459,7 +484,7 @@ fn paper(s: State, mut v: ui.View<Msg>, w: f32, h: f32, cut: bool) {
         v.stack("screen", ui.Box { h: .Fixed { pt: h - chin + past }, pad: ui.Insets { left: rim, top: rim, right: rim, bottom: 0.0 } }) { mut v =>
             v.rect("glass", ui.Box { style: st, w: .Fill, h: .Fill })
             v.scroll("page", ui.Box { h: .Fixed { pt: h - rim - chin }, pad: ui.Insets.xy(INSET, TOP) }) { mut v =>
-                home_page(s, mut v, room, cut)
+                home_page(s, mut v, room, h - rim - chin - 2.0 * TOP - 10.0)
                 gap(mut v, "end", 10.0)
             }
         }
@@ -469,25 +494,19 @@ fn paper(s: State, mut v: ui.View<Msg>, w: f32, h: f32, cut: bool) {
 }
 
 /// What the reader at home shows, under the address to open there.
-fn home_page(s: State, mut v: ui.View<Msg>, room: f32, cut: bool) {
+fn home_page(s: State, mut v: ui.View<Msg>, room: f32, h: f32) {
     gap(mut v, "a0", 4.0)
     write(mut v, "open", "open this on your reader", 18.0, ui.Font.sized(mono_size("open this on your reader", room, 13.0), MONO), soft())
     let size = mono_size(s.reader_url, room, 24.0)
     write(mut v, "address", s.reader_url, size * 1.35, ui.Font.sized(size, MONO), ink())
     gap(mut v, "a1", 6.0)
+    let head = 28.0 + size * 1.35 + 2.0
     if idle(s) {
         rule(mut v, "a2", ink())
         gap(mut v, "a3", 8.0)
+        write(mut v, "hint", fit("Books you send land here.", 14.0, room), 20.0, ui.Font.sized(14.0, SANS), ink())
         // Somebody is waiting for them.
-        let side: f32 = if cut { 84.0 } else { 0.0 }
-        v.row("wait", ui.Box { gap: 8.0 }) { mut v =>
-            tell_all(mut v, "hint", "Books you send appear there by themselves.", 14.0, room - side, ink())
-            if cut { picture(mut v, "drop", side - 8.0, 74.0, READING) }
-        }
-        if !cut {
-            gap(mut v, "a4", 16.0)
-            picture(mut v, "drop", room, 150.0, READING)
-        }
+        drop_lives(s, mut v, WAITING, room, h - head - 36.0)
         return
     }
     rule(mut v, "a2", ink())
@@ -507,6 +526,7 @@ fn home_page(s: State, mut v: ui.View<Msg>, room: f32, cut: bool) {
             }
         }
     }
+    drop_lives(s, mut v, READING, room, h - head - 62.0 * (s.sending.len() + s.sessions.len()).to_f32())
 }
 
 fn name_of(x: shared.SessionSummary) -> str { if x.files > 1 { "${x.title} and ${x.files - 1} more" } else { x.title.clone() } }
@@ -534,7 +554,7 @@ fn digging(tries: u64) -> str {
 fn scene_height(room: f32) -> f32 { between(room * 0.38, 100.0, 140.0) }
 
 /// What is picked for the next link, then the links there are.
-fn outside_page(s: State, mut v: ui.View<Msg>, room: f32) {
+fn outside_page(s: State, mut v: ui.View<Msg>, room: f32, h: f32) {
     for i in 0..s.picked.len() {
         let b = s.picked[s.picked.len() - 1 - i]
         entry(mut v, on_black(), "in${b.id}", room, .Some(b.clone()), Words { title: b.title.clone(), under: b.author.clone(), spoken: "Take out ${b.title}" }, Cross { msg: .Some(.Press(b.id)), sure: false })
@@ -545,6 +565,8 @@ fn outside_page(s: State, mut v: ui.View<Msg>, room: f32) {
         tell_all(mut v, "hint", "For someone who isn't on your Wi-Fi. A link works for a day, or until you stop it.", 14.0, room, dim())
         gap(mut v, "h1", 8.0)
         cue(mut v, "how", "Add books, then make a link", bone())
+        let lines = wrap("For someone who isn't on your Wi-Fi. A link works for a day, or until you stop it.", 14.0, room).len()
+        drop_lives(s, mut v, DIGGER, room, h - 38.0 - lines.to_f32() * 19.6)
     }
     for i in 0..s.shares.len() {
         let x = s.shares[i]
@@ -556,7 +578,7 @@ fn outside_page(s: State, mut v: ui.View<Msg>, room: f32) {
                 if i == 0 {
                     picture(mut v, "bar", room, 6.0, BUSY)
                     gap(mut v, "g0", 10.0)
-                    if s.tries > PATIENCE { tell_all(mut v, "wait", "This takes too long. Check that your server is on the internet.", 14.0, room, bone()) }
+                    if s.tries > PATIENCE { tell_all(mut v, "wait", "Cloudflare isn't opening a tunnel yet. It is asked again by itself. If this lasts, check that your server is online.", 14.0, room, bone()) }
                     else { cue(mut v, "wait", digging(s.tries), bone()) }
                 }
             } else {

@@ -1,7 +1,7 @@
 // Prints pictures the way old newspapers did: rows of dots, every other row shifted by half a dot,
 // each dot as large as its place is light. No application logic: `picture` answers `render.js`.
 import { photo, soon } from './bridge.js'
-import { FPS, isScene, scene } from './scene.js'
+import { isLiving, isScene, scene } from './scene.js'
 
 const BONE = [232, 228, 217], INK = [14, 14, 13]
 const PITCH = 2 // CSS pixels between dots
@@ -112,14 +112,21 @@ function keep(key, canvas) {
   return canvas
 }
 
-// What to draw for picture `raw` in a box `w` by `h`: a book's cover, or null until it is loaded, or
+// The drops that live here move thirty times a second, so they are drawn again by themselves, not
+// with the whole page. `render.js` says how.
+export const living = raw => raw >= TEXTURE && isLiving(raw - TEXTURE)
+let redraw = () => {}, planned = 0
+export function onAct(how) { redraw = how }
+export function act(ms) { planned ||= setTimeout(() => requestAnimationFrame(() => { planned = 0; redraw() }), ms) }
+
+// What to draw for picture `raw` in a box `w` by `h` at `x`, `y`: a book's cover, or null until it is loaded, or
 // one of the textures.
-export function picture(raw, w, h, scale) {
+export function picture(raw, x, y, w, h, scale) {
   if (raw < TEXTURE) return photo(raw)
   scaleNow = Math.min(scale, 2)
   if (isScene(raw - TEXTURE)) {
-    const [canvas, moves] = scene(raw - TEXTURE, w, h, scaleNow)
-    if (moves) soon(1000 / FPS)
+    const [canvas, wait] = scene(raw - TEXTURE, [x, y, w, h], scaleNow)
+    if (wait) isLiving(raw - TEXTURE) ? act(wait) : soon(wait)
     return canvas
   }
   const key = `${raw}:${Math.round(w)}:${Math.round(h)}:${scaleNow}`

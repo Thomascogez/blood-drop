@@ -96,6 +96,12 @@ enum Program { Server, Tunnel }
 
 fn pid_path(c: Config, p: Program) -> str { "${c.data_dir}/${if p == .Server { "outside" } else { "tunnel" }}.pid" }
 
+/// How many seconds to wait before a program is started again that ran for `ran` seconds, when the wait
+/// before was `last`.
+fn pause_after(last: u64, ran: u64) -> u64 {
+    if ran > 20 { 1 } else if last < 5 { 5 } else if last < 40 { last * 2 } else { 60 }
+}
+
 /// Keeps `p` running for as long as something is shared, and stops it after. Ends soon after `ending`.
 fn keep(c: Config, ending: std.sync.Atomic<bool>, p: Program) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let over: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
@@ -107,13 +113,20 @@ fn keep(c: Config, ending: std.sync.Atomic<bool>, p: Program) needs { std.sys.Cl
                 std.sys.Clock.sleep(std.time.millis(if last { 100 } else { 1_000 }))
             }
         }
+        let pause: u64 = 1
         while !ending.load(.Acquire) {
+            let from = now_s()
             // It ends when it is stopped or fails. A tunnel opened again has another address.
             if !shares(c).is_empty() {
                 let ran: Option<std.sys.Output> = try std.sys.Process.run_status(command_of(c, p, std.sys.Process.self_path() ?? ""))
                 if ran is .None { std.sys.Stdio.eprintln("Sharing outside: a program can't be started.") }
             }
-            std.sys.Clock.sleep(std.time.millis(1_000))
+            // Cloudflare turns away who asks for tunnels too often, and for longer who keeps asking.
+            pause = if shares(c).is_empty() { 1 } else { pause_after(pause, now_s().saturating_sub(from)) }
+            for _ in 0..pause {
+                if ending.load(.Acquire) || pause > 1 && shares(c).is_empty() { break }
+                std.sys.Clock.sleep(std.time.millis(1_000))
+            }
         }
         over.store(true, .Release)
         watch.join_ok()

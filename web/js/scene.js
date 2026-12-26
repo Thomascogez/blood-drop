@@ -2,7 +2,9 @@
 // marks of red ink. Drawn on the spot like a film shot frame by frame, twelve a second, and printed in
 // dots as fine as the old newspapers' best. No application logic: `print.js` asks by number.
 
-export const FPS = 12
+import { Actor, drop, listen, pointer } from './actor.js'
+
+const FPS = 12
 const BONE = '#e8e4d9', RED = '#e8203e', INK = '#0c0c0b', DEEP = '#121211'
 const TAU = Math.PI * 2
 const still = matchMedia('(prefers-reduced-motion: reduce)')
@@ -164,7 +166,8 @@ function tunnel(c, w, h, t, dug, out) {
     if (out > 0) s.lineTo(mix(x, w - 74, Math.min(1, out * 2)), mix(deep - wide * 0.3, top - 20, clamp(out * 2 - 0.2)))
     s.stroke(); s.restore()
   }
-  const swing = t * 1.9 % 1, hit = swing > 0.62
+  const hurry = clamp((hurried + 1500 - performance.now()) / 300) // it was poked
+  const swing = t * (hurry ? 3.4 : 1.9) % 1, hit = swing > 0.62
   const bob = digging ? Math.sin(t * 12) * 0.7 : 0
   const jump = out >= 1 ? Math.abs(Math.sin(t * 5)) * 5 * clamp(1.9 - (t - outAt)) : 0
   const dx = digging ? x - k * 0.12 : mix(x, w - 30, out), dy = digging ? deep + bob : mix(deep, top - k * 0.14, ease(out)) - jump - Math.sin(out * Math.PI) * 14
@@ -190,6 +193,7 @@ function tunnel(c, w, h, t, dug, out) {
     body(s, dx, dy, k, lean)
   })
   // The worm looks in from the ceiling, and leaves in a hurry.
+  if (hurry) { c.font = '11px ui-monospace, Menlo, monospace'; c.fillStyle = BONE; c.fillText('on it!', dx - k * 0.5, dy - k * 1.05) }
   const wt = (t % 7) - 2.2, up = digging && wt > 0 ? clamp(Math.min(wt * 1.6, (3.4 - wt) * 4)) : 0
   if (up > 0 && dug > 0.25) {
     const wx = mix(from + 24, x, 0.45), wy = deep - wide * 0.8
@@ -214,7 +218,7 @@ function tunnel(c, w, h, t, dug, out) {
     line(c, BONE, k * 0.055, [k * 0.2, k * 0.14], [0, 0]); book(c, 0, k * 0.02, k * 1.1, false); c.restore()
   }
 }
-let dugSoFar = 0, outAt = 0
+let dugSoFar = 0, outAt = 0, hurried = -1e9
 
 // ---- Red ink ----
 
@@ -273,24 +277,7 @@ function blank(c, w, h, t) {
   hatch(c, w, h, 6, g)
 }
 
-// ---- The drop at home ----
-
-function reading(c, w, h, t) {
-  const k = h * 0.66, x = w / 2, y = h * 0.8
-  const page = t % 6, nod = Math.sin(t * 1.4) * 0.025
-  dots(c, w, h, s => {
-    s.fillStyle = 'rgba(0,0,0,.4)'; s.beginPath(); s.ellipse(x, y + k * 0.17, k * 0.5, k * 0.07, 0, 0, TAU); s.fill()
-    body(s, x, y, k, nod, 1 + Math.sin(t * 2.2) * 0.012)
-  }, { ink: DEEP, paper: true })
-  legs(c, x, y, k, 0, DEEP)
-  // It looks up now and then, to see whether something is coming.
-  const up = page > 4.4 && page < 5.6
-  eyes(c, x, y, k, nod, up ? 0.8 : Math.sin(t * 1.5) * 0.4, t % 3.7 < 0.17, up ? -0.9 : 1)
-  c.lineWidth = 1.2; c.strokeStyle = DEEP
-  book(c, x, y - k * 0.02, k, true, '#fffdf5', DEEP)
-  for (const s of [-1, 1]) line(c, DEEP, 1.2, [x, y - k * 0.02], [x + s * k * 0.36, y - k * 0.1], [x + s * k * 0.36, y - k * 0.38], [x, y - k * 0.29])
-  if (page < 0.5) { const f = 1 - page * 4; line(c, DEEP, 1.2, [x, y - k * 0.02], [x + f * k * 0.34, y - k * 0.2], [x + f * k * 0.34, y - k * 0.46], [x, y - k * 0.29]) }
-}
+// ---- A book lands ----
 
 function splash(c, w, h, t) {
   const x = 16, ground = h - 13, fall = 0.26
@@ -318,7 +305,6 @@ const SCENES = {
   0x13: { draw: blank, rests: 0 },
   0x14: { draw: marker, lasts: 0 },
   0x15: { draw: stroke, lasts: 0 },
-  0x16: { draw: reading, lasts: 32, rests: 2 }, // then it is absorbed, and the page costs nothing,
   0x17: { draw: splash, lasts: 1, rests: 1 },
 }
 
@@ -326,10 +312,81 @@ const began = new Map() // number -> when it came into view, and when it was las
 let made = new Map() // the drawings of this moment, by number and size
 let moment = -1
 
-export const isScene = n => n in SCENES
+// ---- Those that live here ----
 
-// The picture `n` as it is now, and whether it will look different soon.
-export function scene(n, w, h, scale, now = performance.now()) {
+const home = new Actor('waiting'), digger = new Actor('digger'), seeker = new Actor('seeker')
+// The drop on the reader waits, or reads what is there. `eager` when a book may be coming.
+const LIVING = {
+  0x18: [home, 'waiting', false], 0x19: [home, 'waiting', true], 0x1a: [home, 'reading', false], 0x1b: [home, 'reading', true],
+  0x1c: [digger, 'digger', false], 0x1d: [digger, 'digger', true], 0x1e: [seeker, 'seeker', false],
+}
+const MARK = 0x1f // the drop of the name, which notices who comes near
+
+function living([actor, kind, eager], place, scale, now) {
+  const [x, y, w, h] = place, gone = !actor.resting && now - actor.drawn > 1500
+  actor.on = true
+  if (gone) { actor.kind = null; actor.cast(kind); actor.calm = 0; actor.mode = 'look'; actor.x = null; actor.until = actor.t + 1 }
+  actor.play(kind)
+  actor.eager = eager
+  actor.box = place
+  // Small steps, however long the last picture took.
+  let left = still.matches ? (actor.k ? 0 : 0.01) : Math.min(0.1, (now - actor.drawn) / 1000)
+  if (gone) left = 0.01
+  if (still.matches) Object.assign(actor, { mode: kind === 'reading' ? 'read' : 'look', y: 0, vy: 0, wordsTill: 0 })
+  for (; left > 0; left -= 1 / 60) actor.step(Math.min(left, 1 / 60), w, h)
+  actor.drawn = now
+  if (!actor.canvas || actor.canvas.width !== Math.round(w * scale) || actor.canvas.height !== Math.round(h * scale)) [actor.canvas, actor.c] = canvasOf(w, h, scale)
+  actor.c.clearRect(0, 0, w, h)
+  actor.draw(actor.c)
+  actor.resting = still.matches || actor.asleep()
+  return [actor.canvas, !actor.resting]
+}
+
+let markAt = [0, 0, 0, 0], hopped = -1e9, markAwake = false
+const nearMark = (x, y) => Math.hypot(x - markAt[0] - markAt[2] / 2, y - markAt[1] - markAt[3] / 2) < 130
+listen((x, y) => nearMark(x, y) || markAwake, (x, y) => {
+  const [mx, my, w, h] = markAt
+  if (x > mx - 6 && x < mx + w + 6 && y > my && y < my + h) { hopped = performance.now(); return true }
+  for (const n of [0x10, 0x11]) {
+    const life = began.get(n)
+    if (!life || !life.place || performance.now() - life.seen > 60000) continue
+    const [sx, sy, sw, sh] = life.place
+    if (x < sx || x > sx + sw || y < sy || y > sy + sh) continue
+    if (n === 0x10) hurried = performance.now(); else life.from = performance.now() - 900 // up it jumps again
+    return true
+  }
+  return false
+})
+
+function mark(place, scale, now) {
+  markAt = place
+  const [px, py, w, h] = place, [canvas, c] = canvasOf(w, h, scale), k = 25
+  const s = (now - hopped) / 1000, up = s < 0.7 && !still.matches, f = s / 0.7
+  markAwake = nearMark(pointer.x, pointer.y) && now - pointer.at < 4000
+  const squash = up ? (f < 0.15 ? 0.8 : f > 0.85 ? 0.86 : 1.06) : 1
+  const y = h / 2 + 13 - (up ? Math.sin(clamp((f - 0.12) / 0.76) * Math.PI) * 12 : 0)
+  c.save(); c.translate(w / 2, y); c.rotate(up ? Math.sin(f * TAU) * 0.35 : 0); c.scale(1 / Math.sqrt(squash), squash)
+  drop(c, 0, 0, k); c.fillStyle = RED; c.fill()
+  if (markAwake || up) {
+    const dx = pointer.x - px - w / 2, dy = pointer.y - py - y + k * 0.4, d = Math.hypot(dx, dy) || 1
+    for (const e of [-1, 1]) {
+      c.fillStyle = '#fff'; c.beginPath(); c.arc(e * 3.7, -k * 0.4, 3.2, 0, TAU); c.fill()
+      c.fillStyle = INK; c.beginPath(); c.arc(e * 3.7 + dx / d * 1.3, -k * 0.4 + dy / d * 1.3, 1.6, 0, TAU); c.fill()
+    }
+  }
+  c.restore()
+  return [canvas, up || markAwake]
+}
+
+export const isLiving = n => n in LIVING || n === MARK
+export const isScene = n => n in SCENES || n in LIVING || n === MARK
+
+// The picture `n` as it is now in its `place` on the page, and in how many milliseconds it will look
+// different, or 0 if it won't.
+export function scene(n, place, scale, now = performance.now()) {
+  const [, , w, h] = place
+  if (n === MARK) { const [canvas, moves] = mark(place, scale, now); return [canvas, moves ? (now - hopped < 700 ? 16 : 120) : 0] }
+  if (n in LIVING) { const [canvas, moves] = living(LIVING[n], place, scale, now); return [canvas, moves ? 30 : 0] }
   const it = SCENES[n], step = Math.floor(now * FPS / 1000)
   if (step !== moment) {
     moment = step
@@ -337,17 +394,17 @@ export function scene(n, w, h, scale, now = performance.now()) {
     if (made.size > 80) made = new Map()
   }
   let life = began.get(n)
-  if (!life || now - life.seen > 700) began.set(n, life = { from: now, seen: now })
-  life.seen = now
+  if (!life || now - life.seen > 700 && !life.done) began.set(n, life = { from: now, seen: now })
+  life.seen = now; life.place = place
   let t = still.matches ? it.rests ?? 0 : Math.floor((now - life.from) * FPS / 1000) / FPS
   const moves = !still.matches && (it.lasts === undefined || t < it.lasts)
   if (!moves && !still.matches) t = it.lasts
   const key = `${n}:${Math.round(w)}:${Math.round(h)}:${scale}`
   let x = made.get(key)
-  if (!x) {
+  if (!x || moves && x.step < 0) {
     const [canvas, c] = canvasOf(w, h, scale)
     it.draw(c, w, h, t)
     made.set(key, x = { canvas, step: moves ? step : -1 })
   }
-  return [x.canvas, moves]
+  return [x.canvas, moves ? 1000 / FPS : 0]
 }

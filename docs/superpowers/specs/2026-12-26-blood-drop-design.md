@@ -211,14 +211,19 @@ The idea: the reader is drawn on the page, and its screen shows what the real on
 - **Reader pages** are black on white for e-ink, with large black Download buttons and no red.
 - Blood measures text slightly too narrow, so give text boxes a `Fill` or fixed width, never `Hug`.
 
-The drop is a character with eyes and legs (`web/js/scene.js`), filmed at twelve frames a second:
+The drop is a character with eyes, arms and legs. It lives in the empty places (`web/js/actor.js`), and acts in short scenes filmed at twelve frames a second (`web/js/scene.js`).
+
+- **Where:** on the reader's screen, waiting when nothing is there and reading once a book has come, as long as there is room. With a helmet under "share outside" while nothing is shared. With a magnifying glass where no book matches.
+- **What it does by itself:** looks at the pointer, walks, checks its watch, juggles, balances a book, sneezes, waves, says two or three words. After 26 seconds without anybody it sits down and sleeps, and 14 seconds later the picture stands still.
+- **What a person can do:** press it (it hops, spins, bursts into nine small ones that come back, sneezes), pick it up and throw it (it bounces off the edges and gets dizzy), wake it by moving. When the pointer is on a book, it throws up its arms. Pressing the scene of the tunnel makes it dig faster. The drop in the name opens its eyes when the pointer is near, and hops when pressed.
+- It is decoration. Screen readers don't meet it, no function depends on it, and with reduced motion it stands still.
+
 
 | When | What moves |
 | --- | --- |
 | The page opens | A drop hops. Then hatched places stand for the covers |
 | Bindery is searched, a file added, a key tried, a book sent, a link made | Red dots run along the lower edge of what was pressed |
-| Nothing is on the reader | The drop reads a book there, and looks up now and then. After 32 seconds it is absorbed and still |
-| A book is sent | Red ink runs over its button, and a drop falls and splashes on its line |
+| A book is sent | Red ink runs over its button, a drop falls and splashes on its line, and the one that lives there cheers and starts to read |
 | A tunnel is opened | The drop digs it, with helmet and lamp. A worm looks in. The words under it change |
 | The tunnel is open | It climbs out by the moon and holds up a book |
 | The link is copied | "COPIED" is stamped where "copy" was, for two seconds |
