@@ -190,45 +190,27 @@ Code layout, exact JSON shapes, visual details, wording, and how background work
 
 ## Look
 
-Asked for by the user on 2026-12-26: take the style from blood-lang.org. Reference: `docs/look.png`. This replaces following the device's light or dark setting: the library page is always dark, like the site.
+Chosen by the user on 2026-12-26, after trying a dark blood-lang.org look and a musical instrument: no sound, nothing musical, something lighter, inspired by the LED matrix companion (`~/Developer/te-matrix-clock/companion/web`, its "Manual" look). Reference: `docs/look.png`. The library page is always light.
 
-- **Colours:** ground `#0a0a0a`, panel `#151412`, rule `#262626`, text `#f2f2f2`, quieter text `#a2a2a2`, one accent `#dc1f3a` (pressed `#f4475f`). Text on red is `#0a0a0a`.
-- **Type:** OpenMono for everything, bold only on red. Anton for the wordmark only. Both are under the SIL Open Font License and live in `web/fonts`.
-- **Shape:** square corners, no shadows. The drop from the site beside the wordmark.
-- **A picked book** has its title stamped: bold capitals on a rough red block. This replaces the checkbox, whose check mark isn't drawn in browsers. For screen readers the row is still a switch, named by title and author.
-- **Words:** short and lower case, except the button ("DROP 2 BOOKS") and stamps.
-- **Reader pages** stay black on white for e-ink, with the same words and square shapes, and no web fonts or red.
-- Blood measures text slightly too narrow, so give text boxes a `Fill` or fixed width, never `Hug`. Plain text has no background of its own.
+- **Colours:** paper `#fbfbf9`, text `#111111`, quieter text `#6b6b6b`, field and idle button borders `#cfcfc9`, row rules `#ecece7`, one accent, blood red `#dc1f3a` (pressed `#b3152c`) with white text on it.
+- **Type:** the device's own fonts, no downloads. Sans for titles, monospace for small labels, which are in capitals except authors.
+- **Shape:** square corners, 1 pt rules, no shadows. Only the screen (8 pt) and the switches are rounded.
+- **Header:** "Blood Drop", and on the right "200 BOOKS" or "3 PICKED", over a black rule.
+- **Dot screen:** 32 by 8 round lights on `#0b0b0b`, unlit `#1b1b1b`, with the matrix clock's pixel font. A pixel drop lives on its left. It is decoration: everything it says is also said elsewhere on the page.
+- **Rows:** cover, title, author, and the companion's switch, black when picked. For screen readers the whole row is one switch named by title and author.
+- **Button:** red "DROP 3 BOOKS"; outlined "PICK A BOOK" or "DROPPING" when it can't be pressed.
+- **Reader pages** stay black on white for e-ink, with the same words and square shapes, and no red or dot screen.
+- Blood measures text slightly too narrow, so give text boxes a `Fill` or fixed width, never `Hug`.
 
-## Motion and sound
+| When | The screen |
+| --- | --- |
+| Nothing picked | "HELLO" in grey; the drop blinks and looks around every few seconds |
+| Pick a book | The drop chews, and the title crosses the screen once, then "3 IN" |
+| Unpick | The drop glances at the list |
+| Tap the screen | The drop hops |
+| Dropping | The drop falls out of the screen, and "..." shows until the server answers |
+| Session made | It rises back and hops, beside "READY" in green |
+| Something failed | It comes back sad, and the reason is written on the page |
 
-Also asked for by the user on 2026-12-26: "motion, sound effects, like the og website". Library page only; reader pages have neither.
-
-| When | Motion | Sound |
-| --- | --- | --- |
-| Pick a book | The stamp comes down at 1.3 times its size and springs to rest (`duration: 0.2, bounce: 0.45`); wine-red ink blooms under the finger | `copy` |
-| Unpick | The stamp goes; a small push in the ink | `tick` |
-| Press the logo's drop | It dips and springs back; ink bloom | `drop` |
-| Create a session | Ink bloom | `drop`, then `check` when it exists |
-| Something failed | None | `reject` |
-| Always | The ink drifts slowly and follows the finger | None |
-
-- `web/js/ink.js` and `web/js/sound.js` are adapted from Blood's site (MIT). Its programs `blood_motion.wasm` and `blood_sfx.wasm` are in `web/wasm`, as binaries: their source isn't in the Blood repository. Both have no imports.
-- Blood asks for effects through the bridge: a call with method `CUE` and the cue's name as its path (`copy`, `tick`, `drop`, `check`, `reject`, `mute`, `unmute`). It gets no reply.
-- "sound on" / "sound off" sits top right. Sound starts on, as on the site, and the choice is remembered.
-- With the system's reduced motion setting, the ink is a still picture. Sound follows only its own switch.
-- When nobody touches the page the ink draws at most 20 frames a second, and none while the page is hidden. Without WebGL2 the ground stays plain.
-
-## A small instrument
-
-Asked for by the user on 2026-12-26: "a bit more personality, teenage engineering style mix". Library page only. Where this differs from "Look" and "Motion and sound" above, this section wins. Reference: `docs/look.png`.
-
-- **Screen** under the wordmark: black glass, 124 pt high. The logo's drop lives there as a line drawing with moods, instead of beside the wordmark. It blinks and looks around, gulps when fed a book, sings each note, hops when poked, falls through the floor when a session is being made, and comes back smiling when the session exists. When something fails it comes back with crosses for eyes.
-- **Screen text** is the page's one status line: "feed me a book", "5 books, 5 notes", "dropping", then the result or the error.
-- **Notes:** every title has its own note, worked out from its letters, always the same, in D minor pentatonic so any mix sounds right. Picking a book plays it. Picked books are steps on the screen (the last 16), in the order picked, taller for higher notes.
-- **Pads:** each row ends in a square with the book's note. Picked, it takes the colour of its step: red, bone `#d8d2c4`, ochre `#e5a823`, blue `#4c8fe0`, in turn.
-- **Keys:** "play" (or "stop") and the red drop key have a visible side and sink while held. Dropping plays the tune too, one note every 150 ms.
-- **Knob** top right, replacing "sound on / off": loud, off, quiet, one stop per tap. The choice is remembered.
-- **Cues** are now `copy`, `tick`, `drop`, `check`, `reject`, `note0` to `note15`, and `volume0` to `volume2`. At start the bridge delivers `volume0`, `volume1` or `volume2`.
-- With reduced motion the drop changes face but doesn't move; notes and steps still play.
-- A press in Blood repaints only the pressed button and its direct neighbours, so a key's parts must not be nested.
+- There is no sound anywhere. With reduced motion, titles don't cross the screen and the drop doesn't blink by itself.
+- The screen redraws every 50 ms only while something on it moves.

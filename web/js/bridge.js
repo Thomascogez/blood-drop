@@ -1,9 +1,5 @@
 // Carries the Blood page's requests to the server and its replies back, loads cover images, and
-// turns touch drags into scrolling. It also plays the page's cues: a sound and a push in the ink.
-// It holds no application logic.
-
-import { getVolume, play, setVolume } from './sound.js'
-import { pulse } from './ink.js'
+// turns touch drags into scrolling. It holds no application logic.
 
 const CHANGE = { 'X-Blood-Drop': '1' }
 const MAX_COVERS = 200
@@ -49,17 +45,6 @@ export function cover(id) {
   }
   loadNext()
   return entry.ready ? entry.image : null
-}
-
-// How hard each cue pushes the ink, from where the finger last was.
-const INK = { copy: 1.45, drop: 1.35, tick: 0.5, check: 1.6 }
-let touched = [0, 0]
-addEventListener('pointerdown', e => { touched = [e.clientX, e.clientY] }, { passive: true, capture: true })
-
-function cue(name) {
-  if (name.startsWith('volume')) { setVolume(Number(name.slice(6))); name = 'tab' }
-  play(name)
-  if (INK[name]) pulse(...touched, INK[name])
 }
 
 async function run(call) {
@@ -109,11 +94,10 @@ export function attach(ui, step, paint) {
     queued = true
     requestAnimationFrame(() => { queued = false; paint() })
   }
-  ui.deliver(JSON.stringify({ id: 0, status: 0, body: `volume${getVolume()}` }))
+  ui.deliver(JSON.stringify({ id: 0, status: 0, body: '' })) // the page is open
   return function pump() {
     for (let text = ui.poll(); text; text = ui.poll()) {
       const call = JSON.parse(text)
-      if (call.method === 'CUE') { cue(call.path); continue }
       const reply = call.method === 'PICK_FILE' ? upload(call) : run(call)
       reply.then(r => { if (ui.deliver(JSON.stringify(r))) step() })
     }
