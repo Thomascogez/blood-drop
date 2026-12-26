@@ -15,6 +15,9 @@ pub struct Config {
     pub env_key: str
     /// The built library page: `scripts/build-web.sh` puts it in `dist/web`.
     pub web_dir: str
+    /// The converters, as names or paths.
+    pub kepubify: str
+    pub kindling: str
 }
 
 @derive(Show)
@@ -36,6 +39,8 @@ pub fn Config.load() -> Config needs { std.sys.Env } fails { ConfigError } {
         max_total: number("MAX_TOTAL_MB", 2_048, 1_048_576)? * MB
         env_key: setting("BINDERY_API_KEY", "")
         web_dir: setting("WEB_DIR", "dist/web")
+        kepubify: setting("KEPUBIFY", "kepubify")
+        kindling: setting("KINDLING", "kindling-cli")
     }
 }
 

@@ -1,0 +1,130 @@
+/// Copies of an EPUB in the form a reader wants, made when it asks for them and kept with the session.
+namespace server
+
+@derive(Eq, Show, Copy)
+pub enum Target { Kepub, Mobi }
+
+@derive(Eq, Show, Copy)
+pub enum ConvertError { TooLarge, Failed, TimedOut }
+
+/// The most a book may unpack to.
+@derive(Copy)
+pub struct Bound { pub bytes: u64, pub files: u64 }
+
+priv const LIMIT_NS: u64 = 55_000_000_000
+/// The memory kindling may use, in bytes: it reads the whole book.
+priv const MOBI_MEMORY: u64 = 402_653_184
+
+/// Two places to convert at. A copy always goes to the same one, so whoever asks for a copy that is
+/// being made waits there, and then finds it.
+pub shareable service Benches {
+    fn take(name: str)
+    fn give_back(name: str)
+}
+
+pub layer Benches.Two: Benches {
+    let even: std.sync.Semaphore = std.sync.Semaphore.new(1)
+    let odd: std.sync.Semaphore = std.sync.Semaphore.new(1)
+    fn take(name: str) { if is_even(name) { even.acquire(1) } else { odd.acquire(1) } }
+    fn give_back(name: str) { if is_even(name) { even.release(1) } else { odd.release(1) } }
+}
+
+fn is_even(name: str) -> bool {
+    let sum: u64 = 0
+    for b in std.bytes.of_str(name) { sum += b.to_u64() }
+    sum % 2 == 0
+}
+
+/// What the file `name` becomes for `reader`, or `None` when it goes as it is.
+pub fn target_for(reader: Reader, name: str) -> Option<Target> {
+    if ext_of(name) != "epub" { return .None }
+    match reader {
+        .Kobo => if name.lower().ends_with(".kepub.epub") { .None } else { .Some(.Kepub) }
+        .Kindle => .Some(.Mobi)
+        _ => .None
+    }
+}
+
+fn bound(t: Target) -> Bound {
+    match t {
+        .Kepub => Bound { bytes: 512 * MB, files: 65_535 }
+        .Mobi => Bound { bytes: 256 * MB, files: 10_000 }
+    }
+}
+
+fn converted_dir(c: Config, s: Session) -> str { "${sessions_dir(c)}/${s.id}/converted" }
+
+fn converted_name(f: SessionFile, t: Target) -> str { if t == .Kepub { "${f.id}.kepub.epub" } else { "${f.id}.mobi" } }
+
+/// Copies being made. Nothing here outlives the server that made it.
+fn work_dir(c: Config) -> str { "${c.data_dir}/work" }
+
+/// The path of `f` converted to `t`, made now unless it already was.
+pub fn convert(c: Config, s: Session, f: SessionFile, t: Target) -> str
+    needs { Benches, std.sys.Fs, std.sys.Process, std.sys.Random } fails { ConvertError } {
+    let made = "${converted_dir(c, s)}/${converted_name(f, t)}"
+    let bench = "${s.id}/${converted_name(f, t)}"
+    Benches.take(bench)
+    defer Benches.give_back(bench)
+    if size_of(made) > 0 { return made }
+    try {
+        std.sys.Fs.make_dir_all(converted_dir(c, s))?
+        make(c, file_path(c, s, f), t, made)?
+    } catch {
+        // Otherwise the disk is full, or the session was deleted meanwhile.
+        std.sys.IoError { kind, .. } => fail if kind == .TimedOut { ConvertError.TimedOut } else { ConvertError.Failed }
+        e => fail e
+    }
+    made
+}
+
+/// Converts `from` in a folder of its own and moves the result to `to` once it is whole.
+fn make(c: Config, from: str, t: Target, to: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Random } fails { ConvertError, std.sys.IoError } {
+    if !unpacks_within(from, bound(t))? { fail ConvertError.TooLarge }
+    let work = "${work_dir(c)}/${new_id()?}"
+    std.sys.Fs.make_dir_all(work)?
+    defer std.sys.Fs.remove_tree(work) ?? ()
+    let cmd = command_for(c, t, from, work, std.os.linux())
+    let out = std.sys.Process.run_status(cmd)?
+    let size = size_of(result_in(work, t))
+    if out.status != (std.sys.Exit.Code { code: 0 }) || size == 0 { fail ConvertError.Failed }
+    if size > c.max_total.saturating_sub(used(c)) { fail ConvertError.TooLarge }
+    std.sys.Fs.rename(result_in(work, t), to)?
+}
+
+fn result_in(work: str, t: Target) -> str { if t == .Kepub { "$work/out.kepub.epub" } else { "$work/out.mobi" } }
+
+/// Whether the EPUB at `path` holds no more than `most`, by its own list of contents.
+fn unpacks_within(path: str, most: Bound) -> bool needs { std.sys.Fs } fails { ConvertError, std.sys.IoError } {
+    let data = std.sys.Fs.read(path)?
+    let opts = zip.Options { max_entries: most.files, max_archive_bytes: data.len(), max_entry_bytes: most.bytes, max_inflated_bytes: most.bytes }
+    try { let _ = zip.Archive.from_bytes_with(data, opts)?; true } catch {
+        zip.Error.TooManyEntries { .. } | zip.Error.EntryTooLarge { .. } | zip.Error.AggregateTooLarge { .. } => false
+        _ => fail ConvertError.Failed
+    }
+}
+
+/// The program that converts `from` into the folder `work`.
+fn command_for(c: Config, t: Target, from: str, work: str, linux: bool) -> std.sys.Command {
+    let result = result_in(work, t)
+    let words: Vec<str> = match t {
+        .Kepub => [c.kepubify.clone(), "-v", "-u", "-o", result, from.clone()]
+        .Mobi => [
+            c.kindling.clone(), "build", from.clone(), "-o", result, "--legacy-mobi", "--no-validate", "--no-embed-source"
+            "--no-hd-images", "--doc-type", "ebok"
+        ]
+    }
+    // Linux only: a Mac has no such limit.
+    let cmd = std.sys.command(if t == .Mobi && linux { "prlimit" } else { words[0].clone() })
+    if t == .Mobi && linux { std.sys.arg(mut cmd, "--as=$MOBI_MEMORY") } else { words = words[1..].to_vec() }
+    for w in words { std.sys.arg(mut cmd, w) }
+    cmd.env = .Some(["PATH=/usr/local/bin:/usr/bin:/bin", "TMPDIR=$work"])
+    cmd.stdout = .Null
+    cmd.stderr = .Null
+    cmd.timeout_ns = LIMIT_NS
+    cmd
+}
+
+/// Removes what a server that stopped in the middle of a conversion left behind.
+pub fn clear_work(c: Config) needs { std.sys.Fs } { std.sys.Fs.remove_tree(work_dir(c)) ?? () }

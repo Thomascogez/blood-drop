@@ -9,13 +9,13 @@ layer Random.Counting: std.sys.Random {
     }
 }
 
-/// An empty disk, a clock at 0 and a free turn.
-layer Bench = { std.sys.MemFs, std.sys.Clock.Test, Random.Counting, Turn.One }
+/// An empty disk, a clock at 0, a free turn and pretend converters.
+layer Bench = { std.sys.MemFs, std.sys.Clock.Test, Random.Counting, Turn.One, Process.Fake, Benches.Two }
 
 const HOUR: u64 = 3_600
 
 fn conf() -> Config {
-    Config { bindery_url: "http://b", port: 1, data_dir: "/data", session_ttl_s: 24 * HOUR, max_books: 20, max_file: 100, max_total: 300, env_key: "", web_dir: "/web" }
+    Config { bindery_url: "http://b", port: 1, data_dir: "/data", session_ttl_s: 24 * HOUR, max_books: 20, max_file: 100, max_total: 300, env_key: "", web_dir: "/web", kepubify: "kepubify", kindling: "kindling-cli" }
 }
 
 fn bindery() -> Option<Bindery> { .Some(Bindery { url: "http://b", key: "k" }) }

@@ -23,7 +23,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.WorkerLimitEx
     // Long enough for the largest file on a slow Wi-Fi, in either direction.
     let web = http.Config { max_body: c.max_file, idle_ms: 600_000, read_progress_ms: 30_000, write_ms: 600_000 }
     let client = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
-    provide { http.DnsLookup, std.tasks.PoolTasks, Turn.One, Downloads.Live } {
+    provide { http.DnsLookup, std.tasks.PoolTasks, Turn.One, Benches.Two, Downloads.Live } {
         provide { http.Client.Reactor(client), http.SseHub.None, WorkerHandler.Drop(c.clone()) } {
             let pool = http.WorkerPool.new(http.WorkerConfig { workers: 8 })?
             defer pool.release()
@@ -34,6 +34,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.WorkerLimitEx
             })?
             defer handle.release()
             sweep(c)
+            clear_work(c)
             std.sys.Stdio.eprintln("Blood Drop listens on port ${c.port}.")
             scope {
                 let workers = fork { pool.run() }

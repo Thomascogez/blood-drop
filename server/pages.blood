@@ -38,12 +38,27 @@ pub fn join_page(sessions: [Session], now: u64, new_url: str) -> html.Html {
 pub fn session_page(s: Session, reader: Reader) -> html.Html {
     let rows = html.each(s.files, { f =>
         let link = "/join/${s.id}/${f.id}/"
-        std.url.encode_component(mut link, name_for(reader, f.name, false))
+        let converted = target_for(reader, f.name) != .None
+        std.url.encode_component(mut link, name_for(reader, f.name, converted))
         let ext = ext_of(f.name)
-        let warning = html.when(!opens(reader, ext), { => html"<small>May not open on this reader</small>" })
+        let warning = html.when(!converted && !opens(reader, ext), { => html"<small>May not open on this reader</small>" })
         html"<li><a href=\"$link\">${f.name}<small>${ext.upper()}, ${size_text(f.size)}</small>$warning</a></li>"
     })
     page(count_text(s.files.len()), html"<ul>$rows</ul><a href=\"/join\">All sessions</a>")
+}
+
+/// For a book whose copy for `reader` couldn't be made.
+pub fn unconverted_page(s: Session, f: SessionFile, reader: Reader, why: ConvertError) -> html.Html {
+    let link = "/join/${s.id}/${f.id}/"
+    std.url.encode_component(mut link, name_for(reader, f.name, false))
+    link.push("?original=1")
+    let reason = match why {
+        .TooLarge => "It is too large."
+        .TimedOut => "It took too long."
+        .Failed => "Its file may be damaged or protected."
+    }
+    let warning = html.when(!opens(reader, ext_of(f.name)), { => html"<small>May not open on this reader</small>" })
+    page("Couldn't convert this book", html"<p>${f.name}</p><p>$reason</p><ul><li><a href=\"$link\">Download the original$warning</a></li></ul><a href=\"/join/${s.id}\">Back to the books</a>")
 }
 
 pub fn ended_page() -> html.Html {

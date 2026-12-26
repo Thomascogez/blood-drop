@@ -3,6 +3,7 @@
 ///     sessions/<id>/session.json      written last, so a folder without it is unfinished
 ///     sessions/<id>/files/<n>.<ext>
 ///     sessions/<id>/converted/        copies made for one kind of reader
+///     work/                           copies being made
 ///     uploads/<id>/{name,file}        added by hand, waiting for their session
 namespace server
 
@@ -111,11 +112,14 @@ fn disk_name(f: SessionFile) -> str {
     if ext.is_empty() { f.id.clone() } else { "${f.id}.$ext" }
 }
 
-/// Bytes in every session and every waiting upload.
+/// Bytes in every session, its converted copies included, and every waiting upload.
 fn used(c: Config) -> u64 needs { std.sys.Fs } {
     let total: u64 = 0
     for id in ids_in(sessions_dir(c)) {
-        if read_session(c, id) is .Some(s) { for f in s.files { total += f.size } }
+        if read_session(c, id) is .Some(s) { 
+            for f in s.files { total += f.size }
+            for e in std.sys.Fs.list(converted_dir(c, s)) ?? [] { total += size_of("${converted_dir(c, s)}/${e.name}") }
+        }
     }
     for id in ids_in(uploads_dir(c)) { total += size_of("${uploads_dir(c)}/$id/file") }
     total

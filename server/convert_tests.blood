@@ -1,0 +1,148 @@
+namespace server
+
+/// Stands in for both converters. What it does follows from a file inside the book: `hang`, `fail`,
+/// `nothing` or `empty`, or else it writes `made`. Each run adds its command to `/runs`.
+layer Process.Fake: std.sys.Process needs { std.sys.Fs } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let args = std.text.join(cmd.args, " ")
+        let before = std.sys.Fs.read_text("/runs") ?? ""
+        std.sys.Fs.write("/runs", std.bytes.of_str("$before${cmd.program} $args\n"))?
+        let source = ""
+        let made = ""
+        for a in cmd.args {
+            if a.contains("/files/") { source = a.clone() }
+            if a.contains("/work/") { made = a.clone() }
+        }
+        let inside = std.sys.Fs.read(source)?
+        let done = std.sys.Output { status: .Code { code: 0 }, stdout: "", stderr: "" }
+        if holds(inside, "nothing") { return done }
+        std.sys.Fs.write(made, if holds(inside, "empty") { [] } else { b"made".to_vec() })?
+        if holds(inside, "hang") { fail std.sys.IoError { kind: .TimedOut, path: cmd.program.clone() } }
+        if holds(inside, "fail") { return std.sys.Output { status: .Code { code: 1 }, stdout: "", stderr: "bad book" } }
+        done
+    }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn pid() -> u32 { 1 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(_code: u8) { () }
+}
+
+fn holds(bytes: [u8], word: str) -> bool {
+    let w = std.bytes.of_str(word)
+    for i in 0..bytes.len().saturating_sub(w.len()) { if bytes[i..i + w.len()] == w { return true } }
+    false
+}
+
+/// A small EPUB holding one file per name.
+fn epub(names: [str]) -> Vec<u8> fails { zip.Error } {
+    let a = zip.Archive.new()
+    for n in names { a.put(n, b"x".to_vec(), .Stored)? }
+    a.to_bytes()
+}
+
+/// The session `aaa…` with one EPUB holding `inside`.
+fn put_book(name: str, inside: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError, zip.Error } {
+    let id = put_session([name.clone()])?
+    std.sys.Fs.write("/data/sessions/$id/files/0.epub", epub(inside)?)?
+    id
+}
+
+fn runs() -> u64 needs { std.sys.Fs } {
+    let n: u64 = 0
+    for l in (std.sys.Fs.read_text("/runs") ?? "").split("\n") { if !l.is_empty() { n += 1 } }
+    n
+}
+
+test "only EPUBs are converted, and only for Kobo and Kindle" {
+    for (reader, name, want) in [
+        (Reader.Kobo, "a.epub", Option<Target>.Some(.Kepub)), (Reader.Kindle, "A.EPUB", .Some(.Mobi)), (Reader.Kindle, "a.kepub.epub", .Some(.Mobi))
+        (Reader.Kobo, "a.kepub.epub", .None), (Reader.Tolino, "a.epub", .None), (Reader.Other, "a.epub", .None), (Reader.Kobo, "a.pdf", .None), (Reader.Kindle, "a.azw3", .None)
+    ] { assert target_for(reader, name) == want }
+}
+
+test "a Kobo gets a kepub and a Kindle a mobi, each made once" {
+    provide { Bench, Downloads.Live, http.Client.Stub(shelf()) } {
+        let id = put_book("Été.epub", ["a.html"])?
+        provide { Exchange.Drop(conf()) } {
+            let list = text_of(ask("/join/$id", KOBO)?)
+            assert list.contains("href=\"/join/$id/0/%C3%89t%C3%A9.kepub.epub\"")
+            for _ in 0..2 {
+                let r = ask("/join/$id/0/%C3%89t%C3%A9.kepub.epub", KOBO)?
+                assert r.status == 200 && text_of(r) == "made" && head_of(r, "Content-Type") == "application/epub+zip"
+            }
+            assert runs() == 1
+            let kindle = text_of(ask("/join/$id", KINDLE)?)
+            assert kindle.contains("href=\"/join/$id/0/_t_.mobi\"") && !kindle.contains("May not open")
+            let r = ask("/join/$id/0/_t_.mobi", KINDLE)?
+            assert r.status == 200 && text_of(r) == "made" && head_of(r, "Content-Type") == "application/x-mobipocket-ebook"
+            assert runs() == 2
+            // Anything else gets the book as it is.
+            assert ask("/join/$id/0/x.epub", CHROME)?.body == epub(["a.html"])?
+            assert runs() == 2
+        }
+        assert std.sys.Fs.list("/data/work")?.len() == 0
+    }
+}
+
+test "a book that can't be converted is offered as it is" {
+    for (inside, why) in [("fail", "damaged or protected"), ("nothing", "damaged or protected"), ("empty", "damaged or protected"), ("hang", "It took too long.")] {
+        provide { Bench, Downloads.Live, http.Client.Stub(shelf()) } {
+            let id = put_book("a.epub", [inside.clone()])?
+            provide { Exchange.Drop(conf()) } {
+                let r = ask("/join/$id/0/a.kepub.epub", KOBO)?
+                assert r.status == 500 && text_of(r).contains("t convert this book") && text_of(r).contains(why) && text_of(r).contains("href=\"/join/$id/0/a.epub?original=1\"")
+                assert ask("/join/$id/0/a.epub?original=1", KOBO)?.body == epub([inside.clone()])?
+            }
+            // Nothing half made is left, or taken for a finished copy.
+            assert std.sys.Fs.list("/data/work")?.len() == 0
+            assert std.sys.Fs.list("/data/sessions/$id/converted")?.len() == 0
+        }
+    }
+}
+
+test "a book too large to unpack is refused without running anything" {
+    provide { Bench } {
+        let id = put_book("a.epub", ["1", "2", "3"])?
+        let s = get(conf(), id)
+        assert s is .Some(_)
+        if s is .Some(x) {
+            let at = file_path(conf(), x, x.files[0])
+            assert unpacks_within(at, Bound { bytes: 3, files: 3 })? && !unpacks_within(at, Bound { bytes: 2, files: 3 })? && !unpacks_within(at, Bound { bytes: 3, files: 2 })?
+        }
+        assert bound(.Kepub).bytes == 512 * MB && bound(.Mobi).bytes == 256 * MB && bound(.Mobi).files == 10_000
+        // Not a zip at all.
+        std.sys.Fs.write("/data/sessions/$id/files/0.epub", b"PK and nothing".to_vec())?
+        if s is .Some(x) { assert (try { let _ = convert(conf(), x, x.files[0], .Kepub)?; "made" } catch { e => "$e" }) == "ConvertError.Failed" }
+        assert runs() == 0
+    }
+}
+
+test "converted copies count towards the total" {
+    provide { Bench } {
+        let id = put_book("a.epub", ["a.html"])?
+        let before = used(conf())
+        let c = conf()
+        if get(c, id) is .Some(s) {
+            let at = convert(c, s, s.files[0], .Kepub)?
+            assert at == "/data/sessions/$id/converted/0.kepub.epub"
+            assert used(c) == before + 4
+            // With no room left, the copy isn't kept.
+            c.max_total = before + 4
+            assert (try { let _ = convert(c, s, s.files[0], .Mobi)?; "made" } catch { e => "$e" }) == "ConvertError.TooLarge"
+            assert used(c) == before + 4
+        }
+    }
+}
+
+test "the converters get a time limit, few variables, and on Linux a memory limit" {
+    let c = conf()
+    c.env_key = "secret"
+    let k = command_for(c, .Kepub, "in.epub", "w", false)
+    assert k.program == "kepubify" && k.args == ["-v", "-u", "-o", "w/out.kepub.epub", "in.epub"] && k.timeout_ns == 55_000_000_000
+    let m = command_for(c, .Mobi, "in.epub", "w", true)
+    assert m.program == "prlimit" && m.args[0..3].to_vec() == ["--as=402653184", "kindling-cli", "build"] && m.args.contains("w/out.mobi")
+    assert command_for(c, .Mobi, "in.epub", "w", false).program == "kindling-cli"
+    // The Bindery key may be in our own environment. Neither program needs it.
+    assert (m.env ?? ["none"]) == ["PATH=/usr/local/bin:/usr/bin:/bin", "TMPDIR=w"]
+}

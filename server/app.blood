@@ -52,7 +52,7 @@ pub layer Downloads.Live: Downloads {
     fn running() -> u64 { all.with { m => m.len() } }
 }
 
-pub layer Exchange.Drop(move c: Config): http.Exchange needs { Downloads, http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, Turn } {
+pub layer Exchange.Drop(move c: Config): http.Exchange needs { Benches, Downloads, http.Client, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, Turn } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add_with_plan(.Get, "/", ROOT, .Worker {})?
         b.add_with_plan(.Get, "/health", HEALTH, .Discard)?
@@ -87,7 +87,7 @@ pub layer Exchange.Drop(move c: Config): http.Exchange needs { Downloads, http.C
     fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) { Downloads.stop(meta.conn_id.raw()) }
 }
 
-pub layer WorkerHandler.Drop(move c: Config): http.WorkerHandler needs { Downloads, http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, Turn } {
+pub layer WorkerHandler.Drop(move c: Config): http.WorkerHandler needs { Benches, Downloads, http.Client, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, Turn } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome { answer(c, meta, req) }
 }
 
@@ -104,7 +104,7 @@ fn read_piece(path: str, at: u64, mut out: std.bytes.Bytes) -> u64 needs { std.s
 }
 
 fn answer(c: Config, meta: http.RequestMeta, req: http.Request) -> http.Outcome
-    needs { Downloads, http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, Turn } {
+    needs { Benches, Downloads, http.Client, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, Turn } {
     let reader = detect(req.header("User-Agent") ?? "")
     match meta.route_id {
         ROOT => if reader is .None { reply(http.Response.empty(302).with_header("Location", "/new")) } else { reply(sessions_reply(c, req)) }
@@ -145,11 +145,20 @@ fn address(req: http.Request) -> str {
     "$scheme://$host"
 }
 
-fn download(c: Config, meta: http.RequestMeta, req: http.Request) -> http.Outcome needs { Downloads, std.sys.Clock, std.sys.Fs } {
+fn download(c: Config, meta: http.RequestMeta, req: http.Request) -> http.Outcome
+    needs { Benches, Downloads, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random } {
     let .Some(s) = get(c, req.param(0) ?? "") else { return reply(ended_reply()) }
     let wanted = req.param(1) ?? ""
     for f in s.files {
-        if f.id == wanted { return send(meta, req, files_dir(c, s), disk_name(f), kind_of(ext_of(f.name))) }
+        if f.id != wanted { continue }
+        let reader = detect(req.header("User-Agent") ?? "") ?? .Other
+        let target: Option<Target> = if query(req, "original") == "1" { .None } else { target_for(reader, f.name) }
+        let .Some(t) = target else { return send(meta, req, files_dir(c, s), disk_name(f), kind_of(ext_of(f.name))) }
+        try { let _ = convert(c, s, f, t)? } catch {
+            // It may have been deleted while its copy was being made.
+            e => return reply(if get(c, s.id) is .None { ended_reply() } else { http.Response.html(500, unconverted_page(s, f, reader, e)) })
+        }
+        return send(meta, req, converted_dir(c, s), converted_name(f, t), kind_of(if t == .Kepub { "epub" } else { "mobi" }))
     }
     reply(ended_reply())
 }
