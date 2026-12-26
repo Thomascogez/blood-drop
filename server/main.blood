@@ -1,0 +1,46 @@
+/// Blood Drop's server.
+namespace server
+
+/// Between two sweeps, in milliseconds.
+priv const SWEEP_MS: u64 = 600_000
+
+/// Sweeps at start and then every ten minutes.
+layer Ticker.Sweep(c: Config): http.Ticker needs { std.sys.Clock, std.sys.Fs } {
+    fn on_tick(_now_ms: u64) -> http.TickAction {
+        sweep(c)
+        .Continue
+    }
+}
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
+    let c = try { Config.load()? } catch {
+        ConfigError { name, value } => {
+            std.sys.Stdio.eprintln("$name can't be \"$value\".")
+            std.sys.Process.exit(1)
+            return
+        }
+    }
+    let client = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
+    provide { http.DnsLookup, std.tasks.PoolTasks, Turn.One, Downloads.Live } {
+        provide { http.Client.Reactor(client), http.SseHub.None, WorkerHandler.Drop(c.clone()) } {
+            let pool = http.WorkerPool.new(http.WorkerConfig { workers: 8 })?
+            defer pool.release()
+            let stop = std.sys.Signals.open([.Int, .Term])?
+            defer std.sys.SignalWatcher.close(move stop) ?? ()
+            let (srv, handle) = http.BoundServer.bind(http.ServerConfig {
+                addr: http.ANY_ADDR, port: c.port, tick_ms: .Some(SWEEP_MS), config: http.Config { write_ms: 600_000 }
+            })?
+            defer handle.release()
+            sweep(c)
+            std.sys.Stdio.eprintln("Blood Drop listens on port ${c.port}.")
+            scope {
+                let workers = fork { pool.run() }
+                provide { http.WorkerLane.FromPool(pool), Ticker.Sweep(c) } {
+                    provide { Exchange.Drop(c.clone()), http.PipeLane.None } { srv.run_on_signals(stop) ?? std.sys.Stdio.eprintln("The server stopped on an error.") }
+                }
+                pool.close()
+                workers.join_ok()
+            }
+        }
+    }
+}

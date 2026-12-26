@@ -1,0 +1,137 @@
+namespace server
+
+const KOBO: str = "Mozilla/5.0 (Linux; U; Android 2.0; en-us;) AppleWebKit/538.1 (KHTML, like Gecko) Version/4.0 Mobile Safari/538.1 (Kobo Touch 0376/4.38)"
+const KINDLE: str = "Mozilla/5.0 (X11; U; Linux armv7l like Android; en-us) AppleWebKit/531.2+ Kindle/3.0+"
+const CHROME: str = "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0 Safari/537.36"
+
+fn ask(target: str, agent: str) -> http.TestRes needs { http.Exchange } fails { http.RouteConflict } {
+    http.TestServer.new()?.call(http.TestReq.get(target).host("umbrel.local:3002").header("User-Agent", agent))
+}
+
+fn text_of(r: http.TestRes) -> str { std.bytes.to_str(r.body) ?? "" }
+
+fn head_of(r: http.TestRes, name: str) -> str {
+    for (k, v) in r.headers { if k.lower() == name.lower() { return v.clone() } }
+    ""
+}
+
+/// The session `aaa…`, made at 0 with one file per name, each holding `PK` and its name.
+fn put_session(names: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let s = Session { id: "a".repeat(32), created_at: 0, files: [] }
+    std.sys.Fs.make_dir_all("/data/sessions/${s.id}/files")?
+    for name in names {
+        let f = SessionFile { id: "${s.files.len()}", name: name.clone(), size: 2 + name.len() }
+        std.sys.Fs.write(file_path(conf(), s, f), std.bytes.of_str("PK$name"))?
+        s.files.push(move f)
+    }
+    std.sys.Fs.write("/data/sessions/${s.id}/session.json", std.bytes.of_str(std.json.encode<Session>(s)))?
+    s.id
+}
+
+test "an e-reader lands on the open sessions and anything else on the library" {
+    provide { Bench, Downloads.Live, http.Client.Stub(shelf()) } {
+        let id = put_session(["a.epub", "b.epub"])?
+        std.sys.Clock.Test.advance(std.time.seconds(7_300))
+        provide { Exchange.Drop(conf()) } {
+            for (target, agent) in [("/", KOBO), ("/", KINDLE), ("/join", CHROME)] {
+                let r = ask(target, agent)?
+                assert r.status == 200 && head_of(r, "Cache-Control") == "no-store"
+                assert head_of(r, "Content-Type") == "text/html; charset=utf-8"
+                assert text_of(r).contains("href=\"/join/$id\"") && text_of(r).contains("2 books") && text_of(r).contains("2 hours ago")
+            }
+            let r = ask("/", CHROME)?
+            assert r.status == 302 && head_of(r, "Location") == "/new" && head_of(r, "Cache-Control") == "no-store"
+            assert ask("/health", "")?.status == 200
+        }
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}
+
+test "without a session the reader is told where to make one" {
+    provide { Bench, Downloads.Live, http.Client.Stub(shelf()) } {
+        provide { Exchange.Drop(conf()) } {
+            let page = text_of(ask("/", KOBO)?)
+            assert page.contains("No open sessions") && page.contains("http://umbrel.local:3002/new")
+            let proxied = http.TestServer.new()?.call(http.TestReq.get("/join").host("app:3002").header("X-Forwarded-Host", "books.example").header("X-Forwarded-Proto", "https"))
+            assert text_of(proxied).contains("https://books.example/new")
+        }
+    }
+}
+
+test "an ended or unknown session says so" {
+    provide { Bench, Downloads.Live, http.Client.Stub(shelf()) } {
+        let id = put_session(["a.epub"])?
+        std.sys.Clock.Test.advance(std.time.seconds(86_400))
+        provide { Exchange.Drop(conf()) } {
+            for target in ["/join/$id", "/join/$id/0/a.epub", "/join/nope"] {
+                let r = ask(target, KOBO)?
+                assert r.status == 404 && text_of(r).contains("This session has ended") && text_of(r).contains("href=\"/join\"")
+            }
+            // The server refuses a hidden slash before any route sees it.
+            assert ask("/join/..%2F..%2Fuploads", KOBO)?.status == 400
+        }
+    }
+}
+
+test "names are shown as text and pages have no script" {
+    provide { Bench, Downloads.Live, http.Client.Stub(shelf()) } {
+        let id = put_session(["<script>x<script>.epub"])?
+        provide { Exchange.Drop(conf()) } {
+            for target in ["/join", "/join/$id", "/join/gone"] { assert !text_of(ask(target, KOBO)?).lower().contains("<script") }
+            assert text_of(ask("/join/$id", KOBO)?).contains("&lt;script&gt;x&lt;script&gt;.epub")
+        }
+    }
+}
+
+test "a file downloads whole, named by its address" {
+    provide { Bench, Downloads.Live, http.Client.Stub(shelf()) } {
+        let id = put_session(["b.pdf", "L'Étranger.epub", "a.b%2Fc"])?
+        provide { Exchange.Drop(conf()) } {
+            let link = "/join/$id/1/L%27%C3%89tranger.epub"
+            assert text_of(ask("/join/$id", CHROME)?).contains("href=\"$link\"")
+            let r = ask(link, CHROME)?
+            assert r.status == 200 && text_of(r) == "PKL'Étranger.epub"
+            assert head_of(r, "Content-Length") == "18"
+            assert head_of(r, "Content-Disposition") == "attachment"
+            assert head_of(r, "Content-Type") == "application/epub+zip"
+            assert text_of(ask("/join/$id/2/x", CHROME)?) == "PKa.b%2Fc"
+            for gone in ["/join/$id/3/x.epub", "/join/$id/-1/x.epub", "/join/$id/session.json/x"] { assert ask(gone, CHROME)?.status == 404 }
+        }
+    }
+}
+
+test "a large file downloads in pieces" {
+    provide { Bench, Downloads.Live, http.Client.Stub(shelf()) } {
+        let id = put_session(["big.pdf"])?
+        let bytes = Vec.filled<u8>(8_388_609, 65)
+        bytes[0] = 1
+        bytes[8_388_608] = 2
+        std.sys.Fs.write("/data/sessions/$id/files/0.pdf", bytes)?
+        provide { Exchange.Drop(conf()) } {
+            let r = ask("/join/$id/0/big.pdf", KOBO)?
+            assert r.status == 200 && r.body.len() == 8_388_609 && r.body[0] == 1 && r.body[8_388_608] == 2
+            assert head_of(r, "Content-Disposition") == "attachment" && head_of(r, "Content-Type") == "application/pdf"
+        }
+        assert Downloads.running() == 0
+    }
+}
+
+test "a format the reader may not open is marked and still offered" {
+    provide { Bench, Downloads.Live, http.Client.Stub(shelf()) } {
+        let id = put_session(["Été 1.pdf"])?
+        provide { Exchange.Drop(conf()) } {
+            let kindle = text_of(ask("/join/$id", KINDLE)?)
+            assert kindle.contains("May not open on this reader") && kindle.contains("href=\"/join/$id/0/_t__1.pdf\"") && kindle.contains("PDF, 1 KB")
+            assert !text_of(ask("/join/$id", KOBO)?).contains("May not open")
+        }
+    }
+}
+
+test "times and sizes in words" {
+    for (seconds, words) in [(0u64, "Just now"), (59u64, "Just now"), (60u64, "1 minute ago"), (3_599u64, "59 minutes ago"), (3_600u64, "1 hour ago"), (86_399u64, "23 hours ago")] {
+        assert ago(seconds) == words
+    }
+    for (bytes, words) in [(0u64, "1 KB"), (1_024u64, "1 KB"), (1_025u64, "2 KB"), (1_048_576u64, "1.0 MB"), (12_900_000u64, "12.3 MB")] {
+        assert size_text(bytes) == words
+    }
+}

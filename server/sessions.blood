@@ -36,7 +36,8 @@ pub shareable service Turn {
     fn give_back()
 }
 
-pub layer Turn.One(move free: std.sync.Semaphore): Turn {
+pub layer Turn.One: Turn {
+    let free: std.sync.Semaphore = std.sync.Semaphore.new(1)
     fn take() { free.acquire(1) }
     fn give_back() { free.release(1) }
 }
@@ -99,7 +100,16 @@ pub fn remove(c: Config, id: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.remove_tree("${sessions_dir(c)}/$id")?; true } catch { std.sys.IoError { .. } => false }
 }
 
-pub fn file_path(c: Config, s: Session, f: SessionFile) -> str { "${sessions_dir(c)}/${s.id}/files/${f.id}.${ext_of(f.name)}" }
+pub fn file_path(c: Config, s: Session, f: SessionFile) -> str { "${files_dir(c, s)}/${disk_name(f)}" }
+
+fn files_dir(c: Config, s: Session) -> str { "${sessions_dir(c)}/${s.id}/files" }
+
+/// `0.epub`: the converters go by the extension. One with anything but letters and digits is left out.
+fn disk_name(f: SessionFile) -> str {
+    let ext = ext_of(f.name)
+    for b in std.bytes.of_str(ext) { if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'z') { return f.id.clone() } }
+    if ext.is_empty() { f.id.clone() } else { "${f.id}.$ext" }
+}
 
 /// Bytes in every session and every waiting upload.
 fn used(c: Config) -> u64 needs { std.sys.Fs } {
