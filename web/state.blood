@@ -23,6 +23,9 @@ pub enum Msg {
     Stop(str)
     Spare(str)
     Copy(str)
+    /// The `n`th copy, or the `n`th landing, has been shown long enough.
+    Copied(u64)
+    Landed(u64)
     AskShares
     Key(str)
     SaveKey
@@ -71,6 +74,13 @@ pub struct State {
     asking: bool = false
     /// The sharing that one more press stops.
     doomed: str = ""
+    /// The link that was just copied, and how many were.
+    copied: str = ""
+    copies: u64 = 0
+    /// What just landed on the reader, how many did, and up to which one that is planned to end.
+    landed: str = ""
+    landings: u64 = 0
+    settling: u64 = 0
     /// One line: what just happened, or why it didn't.
     notice: str = ""
     /// Good news for a screen reader. The page shows it on the reader.
@@ -211,8 +221,14 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .Copy(link) => {
             s.notice = ""
-            s.call(.Copy, shared.Call { method: "COPY", path: "", body: link }, "")
+            s.spoken = ""
+            s.call(.Copy, shared.Call { method: "COPY", path: "", body: link.clone() }, link)
+            s.copied = ""
+            s.copies += 1
+            cmds.after(std.time.millis(2_200), .Copied(s.copies))
         }
+        .Copied(n) => if n == s.copies { s.copied = "" }
+        .Landed(n) => if n == s.landings { s.landed = "" }
         .AskShares => {
             s.asking = false
             if !s.shares.is_empty() { s.ask_shares() }
@@ -225,6 +241,10 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .Retry => s.ask_everything()
         .Replied(r) => if r.id == 0 { s.ask_everything() } else { replied(mut s, r) }
+    }
+    if s.landings != s.settling {
+        s.settling = s.landings
+        cmds.after(std.time.millis(1_200), .Landed(s.landings))
     }
     // The way in opens a few seconds after the first sharing, and gets another address if it is lost.
     if !s.shares.is_empty() && !s.asking {
@@ -263,7 +283,10 @@ fn replied(mut s: State, r: shared.Reply) {
             s.tries = if s.address.is_empty() { s.tries + 1 } else { 0 }
             s.shares = now.items.clone()
         }
-        .Copy => s.notice = if ok { "Link copied." } else { "Your browser doesn't allow copying here. Select the link by hand." }
+        .Copy => if ok {
+            s.copied = about
+            s.spoken = "Link copied"
+        } else { s.notice = "Your browser doesn't allow copying here. Type the address, or scan the code." }
         .Send => {
             s.sending = s.sending.filter { b => "${b.id}" != about }
             if !ok { s.notice = refusal(r) } else {
@@ -272,6 +295,8 @@ fn replied(mut s: State, r: shared.Reply) {
                     return
                 }
                 s.spoken = "${made.title} is on your reader's page"
+                s.landed = made.id.clone()
+                s.landings += 1
                 s.sessions = newest_first(made, s.sessions)
             }
         }

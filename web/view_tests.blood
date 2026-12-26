@@ -27,7 +27,10 @@ fn book_id(s: State, n: u64, cols: u64) -> ui.Id { books_id(s).child("r${(n - 1)
 fn tray_id() -> ui.Id { root_id().child("tray") }
 
 /// The page on the paper: beside the books when `wide`, under them otherwise.
-fn paper_id(wide: bool, name: str) -> ui.Id { (if wide { tray_id() } else { tray_id().child("hold") }).child("paper").child("screen").child(name) }
+fn paper_id(wide: bool, name: str) -> ui.Id {
+    let paper = (if wide { tray_id() } else { tray_id().child("hold") }).child("paper")
+    if name == "links" { paper.child(name) } else { paper.child("screen").child(name) }
+}
 
 test "a book is sent by pressing it, and then says so" {
     let s = opened()
@@ -39,7 +42,7 @@ test "a book is sent by pressing it, and then says so" {
     s.sessions = [sent("s1", [2], "")]
     let after = phone(s)
     assert words(after).contains("On your reader: Book 2, A") && words(after).contains("Take Book 2 off your reader")
-    let cross = paper_id(false, "page").child("s1").child("side").child("out")
+    let cross = paper_id(false, "page").child("at-s1").child("line").child("side").child("out")
     assert place(after, cross).w == 44.0 && place(after, cross).h >= 44.0
     after.win.input_with(mut s, .Activate { id: cross }, draw, on)
     assert s.calls.len() > 0 && s.calls[s.calls.len() - 1].path == "/new/api/sessions/s1"
@@ -48,7 +51,7 @@ test "a book is sent by pressing it, and then says so" {
 test "the other tab picks books for a link" {
     let s = opened()
     let look = phone(s)
-    look.win.input_with(mut s, .Activate { id: tray_id().child("tabs").child("away").child("hit") }, draw, on)
+    look.win.input_with(mut s, .Activate { id: tray_id().child("tabs").child("words").child("away").child("hit") }, draw, on)
     let look = phone(s)
     assert s.outside && words(look).contains("Add Book 2, A") && !words(look).contains("Send Book 2, A") && !words(look).contains("umbrel.local")
     assert look.win.rect_of(tray_id().child("hold").child("go")) is .None
@@ -72,16 +75,22 @@ test "a link is shown to copy, type and scan once the way in is open" {
     let s = outside()
     s.shares = [sent("s1", [2, 3], "K7P4QX")]
     let look = phone(s)
-    assert words(look).contains("Opening a way in") && words(look).contains("Book 2 and 1 more") && !words(look).contains("K7P4QX")
+    assert words(look).contains("Digging a tunnel") && words(look).contains("Book 2 and 1 more") && !words(look).contains("K7P4QX")
     s.tries = 26
     assert words(phone(s)).contains("takes too long")
     s.address = "https://four-random-words-here.trycloudflare.com"
     let look = phone(s)
-    for part in ["four-random-words-here", ".trycloudflare.com", "K7P4QX", "copy link"] { assert words(look).contains(part) }
+    for part in ["four-random-words-here", ".trycloudflare.com/K7P4QX", "type code", "Copy the link to Book 2 and 1 more"] { assert words(look).contains(part) }
     let share = paper_id(false, "links").child("share-s1")
-    assert place(look, share.child("qr")).w >= 148.0
+    assert place(look, share.child("scan").child("card").child("qr")).w >= 148.0
     look.win.input_with(mut s, .Activate { id: share.child("copy").child("hit") }, draw, on)
-    assert s.calls[s.calls.len() - 1].body == "https://four-random-words-here.trycloudflare.com/K7P4QX"
+    let call = taken(mut s)[0]
+    assert call.body == "https://four-random-words-here.trycloudflare.com/K7P4QX"
+    // The answer stands on what was pressed.
+    answer(mut s, call, 200, "")
+    assert words(phone(s)).contains("COPIED")
+    let _ = tell(mut s, .Copied(s.copies))
+    assert !words(phone(s)).contains("COPIED")
 }
 
 test "covers fill the width on every screen" {
@@ -174,7 +183,7 @@ test "each empty list has its own words" {
     s.sent = "zzz"
     assert words(phone(s)).contains("No book matches zzz.")
     s.loading = true
-    assert words(phone(s)).contains("Looking in Bindery")
+    assert words(phone(s)).contains("Looking in Bindery") && phone(s).win.rect_of(list_id(s).child("none").child("blank0").child("b0")) != .None
     s.loading = false
     s.trouble = "Can't reach Bindery at http://b"
     let all = words(phone(s))
@@ -221,6 +230,6 @@ test "two volumes of a series can be told apart on the reader" {
     let s = opened()
     s.sessions = [sent("s1", [2], "")]
     s.sessions[0].title = "Le Comte de Monte-Cristo, l'intégrale illustrée, tome 1"
-    let line = paper_id(false, "page").child("s1").child("sheet").child("face").child("words")
+    let line = paper_id(false, "page").child("at-s1").child("line").child("sheet").child("face").child("words")
     assert phone(s).win.rect_of(line.child("title1")) != .None
 }

@@ -118,7 +118,7 @@ test "one press sends a book to the reader" {
     assert calls[0].body == "{\"book_ids\":[3],\"upload_ids\":[],\"outside\":false}"
     assert s.is_sending(3) && s.is_sending(4) && !s.on_reader(3)
     answer(mut s, calls[0], 201, told(sent("s1", [3], "")))
-    assert !s.is_sending(3) && s.on_reader(3) && s.is_sending(4) && s.spoken == "Book 3 is on your reader's page"
+    assert s.landed == "s1" && !s.is_sending(3) && s.on_reader(3) && s.is_sending(4) && s.spoken == "Book 3 is on your reader's page"
     answer(mut s, calls[1], 409, problem("Book 4: Bindery no longer has its file."))
     assert !s.is_sending(4) && !s.on_reader(4) && s.notice == "Book 4: Bindery no longer has its file."
     // It is there already; the other can be tried again.
@@ -192,7 +192,17 @@ test "a link is made once, and shown when the way in is open" {
     let copy = taken(mut s)[0]
     assert copy.method == "COPY" && copy.body == "https://a.trycloudflare.com/K7P4QX"
     answer(mut s, copy, 200, "")
-    assert s.notice == "Link copied."
+    assert s.copied == copy.body && s.spoken == "Link copied" && s.notice.is_empty()
+    // A second copy is told anew, and an older one doesn't end it.
+    let _ = tell(mut s, .Copy(s.link(s.shares[0])))
+    answer(mut s, taken(mut s)[0], 200, "")
+    let _ = tell(mut s, .Copied(1))
+    assert !s.copied.is_empty()
+    let _ = tell(mut s, .Copied(2))
+    assert s.copied.is_empty()
+    let _ = tell(mut s, .Copy(s.link(s.shares[0])))
+    answer(mut s, taken(mut s)[0], 403, "")
+    assert s.copied.is_empty() && s.notice.contains("scan the code")
 }
 
 test "a link that can't be made keeps the books and says why" {

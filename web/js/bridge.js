@@ -9,6 +9,11 @@ const covers = new Map() // image id -> { image: HTMLImageElement, ready: boolea
 let waiting = []
 let loading = 0
 let repaint = () => {}
+let planned = 0
+// Draws the page again in `ms`, for pictures that move.
+export function soon(ms) {
+  planned ||= setTimeout(() => { planned = 0; repaint() }, ms)
+}
 
 function loadNext() {
   while (loading < MAX_LOADING && waiting.length) {
@@ -130,6 +135,7 @@ export function attach(ui, step, paint, say) {
     queued = true
     requestAnimationFrame(() => { queued = false; paint() })
   }
+  document.getElementById('boot')?.remove()
   ui.deliver(JSON.stringify({ id: 0, status: 0, body: '' })) // the page is open
   return function pump() {
     for (let text = ui.poll(); text; text = ui.poll()) {

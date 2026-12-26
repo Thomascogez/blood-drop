@@ -200,14 +200,28 @@ Chosen by the user on 2026-12-26: dark, like blood-lang.org, with the dotted loo
 
 The idea: the reader is drawn on the page, and its screen shows what the real one shows.
 
-- **Colours:** ground `#0c0c0b`, panel `#151513`, paper `#e8e4d9`, quieter text `#9c978b`, control borders `#716c62`. On paper, ink `#121211` and quieter `#57534a`. One accent, blood red `#e8203e`, for the drop, "make a link", and the button under the mouse.
-- **Newspaper dots** are decoration only: the reader's body, the drops, and the cards of books without a cover (`web/js/print.js`). Covers are in their own colours, so that they can be recognised.
-- **Type:** the device's monospace for the name, labels, buttons, addresses and codes. Helvetica, otherwise Arial, for titles, authors and sentences. Labels are in lower case, sentences aren't.
+- **Colours:** ground `#0c0c0b`, panel `#151513`, paper `#e8e4d9`, quieter text `#9c978b`, control borders `#716c62`. On paper, ink `#121211` and quieter `#57534a`. One accent, blood red `#e8203e`, for the drop and everything done or under way.
+- **Newspaper dots** are decoration only: the reader's body, the scenes, and the cards of books without a cover (`web/js/print.js`). Covers are in their own colours, so that they can be recognised.
+- **Type:** the device's monospace for the name, labels, buttons, addresses and codes. Helvetica, otherwise Arial, for titles, authors and sentences. Labels are in lower case, sentences aren't. Tabs and stamped words are in capitals, as on blood-lang.org.
+- **Red ink**, taken from that site at the user's request: a worn line under the open tab, worn blocks with black words on them ("SENT", "ADDED", "COPIED", "MAKE A LINK"), a small red mark before what to do next, and red dots running over hatching while something takes time.
 - **Shape:** every corner is square, borders are 1 pt, nothing has a shadow.
 - **Covers:** as many columns as fit, at least two. The button is the lower edge of the cover, and the cover presses it too: "send", "sending", "sent"; for a link "add", "added".
-- **Panel:** two tabs, "my reader" and "share outside". On the right on wide pages, under the covers on phones. "My reader" shows the address and the sent books; a cross takes one off with one press. "Share outside" is bare paper with the picked books, then the links: copy, address, code, QR code. Stopping a link takes two presses within 6 seconds, because someone may be using it.
+- **Panel:** two tabs, "my reader" and "share outside". On the right on wide pages, under the covers on phones. "My reader" shows the address and the sent books; a cross takes one off with one press. "Share outside" is black, so that only the drawn reader is paper: the picked books, then the links. A link's address is one large button that copies it and says so in place, above its QR code and its code. Stopping a link takes two presses within 6 seconds, because someone may be using it.
 - **Notices** stand by the panel, except a refused key, which is explained at its field.
 - **Reader pages** are black on white for e-ink, with large black Download buttons and no red.
 - Blood measures text slightly too narrow, so give text boxes a `Fill` or fixed width, never `Hug`.
 
-Only the phone's panel moves, when its height changes, and not with reduced motion.
+The drop is a character with eyes and legs (`web/js/scene.js`), filmed at twelve frames a second:
+
+| When | What moves |
+| --- | --- |
+| The page opens | A drop hops. Then hatched places stand for the covers |
+| Bindery is searched, a file added, a key tried, a book sent, a link made | Red dots run along the lower edge of what was pressed |
+| Nothing is on the reader | The drop reads a book there, and looks up now and then. After 32 seconds it is absorbed and still |
+| A book is sent | Red ink runs over its button, and a drop falls and splashes on its line |
+| A tunnel is opened | The drop digs it, with helmet and lamp. A worm looks in. The words under it change |
+| The tunnel is open | It climbs out by the moon and holds up a book |
+| The link is copied | "COPIED" is stamped where "copy" was, for two seconds |
+| The tab changes | The red line runs to it |
+
+With reduced motion the scenes are still pictures and everything else changes at once. Scenes that wait for nothing stop by themselves, so that a page left open costs nothing.

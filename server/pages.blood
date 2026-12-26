@@ -133,9 +133,15 @@ pub fn library_page() -> html.Html {
     #surface:focus { outline: none }
     #error, noscript { position: relative; display: block; margin: 0; padding: 16px; font: 16px "Helvetica Neue", Helvetica, Arial, sans-serif }
     #error[hidden] { display: none }
+    #boot { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; color: #9c978b; pointer-events: none }
+    #boot svg { width: 38px; fill: #e8203e; transform-origin: 50% 100%; animation: hop .8s cubic-bezier(.3, 0, .7, 1) infinite alternate }
+    #error:not([hidden]) ~ #boot { display: none }
+    @keyframes hop { from { transform: scale(1.12, .88) } to { transform: translateY(-16px) scale(.96, 1.04) } }
+    @media (prefers-reduced-motion: reduce) { #boot svg { animation: none } }
     </style></head>
     <body><div id="surface" data-capture-scroll="true"><canvas id="back"></canvas><canvas id="labels"></canvas><div id="access"></div></div>
     <p id="error" role="alert" hidden></p><noscript>Blood Drop needs JavaScript here. An e-reader can use its own page at /join.</noscript>
+    <div id="boot" aria-hidden="true"><svg viewBox="0 0 76 100"><path d="M38 1 6.400 40.500a38 38 0 1 0 63.200 0Z"/></svg>opening</div>
     <script type="module" src="/new/assets/host.js"></script></body></html>
     """
 }

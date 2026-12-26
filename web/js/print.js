@@ -1,6 +1,7 @@
 // Prints pictures the way old newspapers did: rows of dots, every other row shifted by half a dot,
 // each dot as large as its place is light. No application logic: `picture` answers `render.js`.
-import { photo } from './bridge.js'
+import { photo, soon } from './bridge.js'
+import { FPS, isScene, scene } from './scene.js'
 
 const BONE = [232, 228, 217], INK = [14, 14, 13]
 const PITCH = 2 // CSS pixels between dots
@@ -116,6 +117,11 @@ function keep(key, canvas) {
 export function picture(raw, w, h, scale) {
   if (raw < TEXTURE) return photo(raw)
   scaleNow = Math.min(scale, 2)
+  if (isScene(raw - TEXTURE)) {
+    const [canvas, moves] = scene(raw - TEXTURE, w, h, scaleNow)
+    if (moves) soon(1000 / FPS)
+    return canvas
+  }
   const key = `${raw}:${Math.round(w)}:${Math.round(h)}:${scaleNow}`
   return keep(key, prints.get(key) ?? TEXTURES[raw - TEXTURE](w, h))
 }
