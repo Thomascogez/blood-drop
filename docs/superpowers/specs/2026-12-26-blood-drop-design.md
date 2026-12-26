@@ -2,6 +2,12 @@
 
 Working name, chosen by Claude. Date: 2026-12-26. Status: approved by the user on 2026-12-26. Same day, the user added: use Blood's UI and libraries for all UI.
 
+**Changed the same day, after the user tried version 0.1.0 and found it unintuitive.** Where this section differs from the rest, it wins:
+
+- **Home has no sessions to know about.** Each book has a Send button. One press puts it on the reader's page, which lists every sent book with its own Download button and looks for changes every 4 seconds where the browser can. It also works without JavaScript, by its Refresh link. `/join/{session}` is gone; `/join/changes` and `/join/live.js` are new.
+- **The address shown is one e-readers can open.** Kindles don't know `.local` names. The library page tries the router's usual endings (`.lan`, `.home` and so on) for the same name and shows the first that answers.
+- **Share outside** is its own tab: add books, make a link. While something is shared, the server starts a copy of itself that listens on the machine only and knows only `/`, `/{code}` and `/{code}/{file}/{name}`, and `cloudflared`, which opens a quick tunnel to it at a random address. Codes have 6 characters out of 29, and 60 wrong ones in a minute close the door for the rest of it. Both programs stop with the last link.
+
 ## Intent
 
 Send books from a Bindery library to an e-reader without downloading them to a phone or computer first. Pick the books in a web page, create a session, open the same address on the e-reader, and download.
@@ -192,27 +198,16 @@ Code layout, exact JSON shapes, visual details, wording, and how background work
 
 Chosen by the user on 2026-12-26: dark, like blood-lang.org, with the dotted look of old newspaper pictures its demos have, and simple square shapes in the spirit of Teenage Engineering. No pixel art, no LED screen, no sound, nothing musical. It keeps the arrangement of the light version before it. Reference: `docs/look.png`. The library page is always dark.
 
-The idea: the reader is drawn on the page, and it is the basket. Its screen shows what will be sent, then what is open, the way the reader's own pages do.
+The idea: the reader is drawn on the page, and its screen shows what the real one shows.
 
-- **Colours:** ground `#0c0c0b`, panel `#151513`, print and paper `#e8e4d9`, quieter text `#9c978b`, control borders `#716c62`. On the reader's paper, ink `#121211` and quieter `#57534a`. One accent, blood red `#e8203e`, for the button and the drop.
-- **Newspaper dots:** `web/js/print.js` prints pictures in rows of dots 2 pt apart, every other row shifted by half, each dot as large as its place is light. Covers, the reader's body, the drops, the lower edge of the red button and the cards of books without a cover are printed so. Contrast is stretched for each cover. Text is never dotted.
-- **Colour on demand:** a cover shows in its own colours under the mouse. A phone has no such state.
-- **Type:** the device's monospace for the name, labels, buttons, count and address. Helvetica, otherwise Arial, for titles, authors and sentences. No downloads. Labels are in lower case, sentences aren't.
+- **Colours:** ground `#0c0c0b`, panel `#151513`, paper `#e8e4d9`, quieter text `#9c978b`, control borders `#716c62`. On paper, ink `#121211` and quieter `#57534a`. One accent, blood red `#e8203e`, for the drop, "make a link", and the button under the mouse.
+- **Newspaper dots** are decoration only: the reader's body, the drops, and the cards of books without a cover (`web/js/print.js`). Covers are in their own colours, so that they can be recognised.
+- **Type:** the device's monospace for the name, labels, buttons, addresses and codes. Helvetica, otherwise Arial, for titles, authors and sentences. Labels are in lower case, sentences aren't.
 - **Shape:** every corner is square, borders are 1 pt, nothing has a shadow.
-- **Covers:** as many columns as fit, at least two, filling the width. Title on up to two lines, then the author. A picked book leaves a dashed outline with a drop in it. For screen readers each book is one switch named by title and author.
-- **Wide pages** (860 pt, or 640 pt when wider than high): the panel stands on the right, with the reader, a large count, "add a file" and the red button. Low windows get smaller words, and "add a file" moves to the top.
-- **Phones:** the panel lies under the covers, with the reader's top half, the count and a square button. It is low until something is picked or a session is open.
-- **Reader's screen:** picked books, newest first, then added files, then the address to open and the open sessions. Tapping a book's line takes it out. A session is deleted by its cross, pressed twice within 6 seconds. A title too long for its line takes two, in the author's place.
-- **Notices** stand by the button, except a refused key, which is explained at its field.
-- **Reader pages** stay black on white for e-ink, with the same rules and words, and no red.
+- **Covers:** as many columns as fit, at least two. The button is the lower edge of the cover, and the cover presses it too: "send", "sending", "sent"; for a link "add", "added".
+- **Panel:** two tabs, "my reader" and "share outside". On the right on wide pages, under the covers on phones. "My reader" shows the address and the sent books; a cross takes one off with one press. "Share outside" is bare paper with the picked books, then the links: copy, address, code, QR code. Stopping a link takes two presses within 6 seconds, because someone may be using it.
+- **Notices** stand by the panel, except a refused key, which is explained at its field.
+- **Reader pages** are black on white for e-ink, with large black Download buttons and no red.
 - Blood measures text slightly too narrow, so give text boxes a `Fill` or fixed width, never `Hug`.
 
-| When | What moves |
-| --- | --- |
-| Pick a book | Its cover flies over the page into the reader and shrinks to its line there. On a phone the panel rises |
-| Take it out | Its cover grows back into its place |
-| Dropping | The large words say "dropping", and the button can't be pressed |
-| Session made | The large words say "ready", and the session stands on the reader's screen under its address |
-| Something failed | The books stay in, and the reason is written |
-
-With reduced motion everything changes place at once.
+Only the phone's panel moves, when its height changes, and not with reduced motion.

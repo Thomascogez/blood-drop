@@ -33,7 +33,7 @@ up
 code -A 'Kobo Touch' "$url/" > /dev/null
 grep -q "/join/$id" "$work/out" || fail "the session didn't survive a restart"
 
-link() { code -A "$1" "$url/join/$id" > /dev/null; sed -n 's/.*href="\(\/join\/[^"]*\/0\/[^"]*\)".*/\1/p' "$work/out"; }
+link() { code -A "$1" "$url/join" > /dev/null; sed -n 's/.*href="\(\/join\/[^"]*\/0\/[^"]*\)".*/\1/p' "$work/out"; }
 kobo=$(link 'Kobo Touch')
 case $kobo in *.kepub.epub) ;; *) fail "Kobo's link is $kobo" ;; esac
 [ "$(code -A 'Kobo Touch' "$url$kobo")" = 200 ] || fail "no kepub: $(cat "$work/out")"
@@ -48,6 +48,21 @@ else
 [ "$(code -A Kindle "$url$kindle")" = 200 ] || fail "no mobi: $(cat "$work/out")"
 [ "$(dd if="$work/out" bs=1 skip=60 count=8 2> /dev/null)" = BOOKMOBI ] || fail "the mobi is broken"
 fi
+
+# Sharing outside, without asking Cloudflare for a tunnel: the server behind it has the shared books only.
+docker exec "$name" cloudflared --version > /dev/null || fail "cloudflared doesn't run"
+away() { docker exec "$name" curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3003$1" || true; }
+[ "$(away /)" = 000 ] || fail "it serves outside while nothing is shared"
+[ "$(code -H 'X-Blood-Drop: 1' -d '{"book_ids":[1],"outside":true}' "$url/new/api/sessions")" = 201 ] || fail "nothing is shared: $(cat "$work/out")"
+read -r share word <<EOF
+$(python3 -c 'import json,sys; x=json.load(open(sys.argv[1])); print(x["id"], x["code"])' "$work/out")
+EOF
+for _ in $(seq 50); do [ "$(away /)" = 200 ] && break; sleep 0.2; done
+[ "$(away "/$word")" = 200 ] || fail "the shared books can't be reached"
+for hidden in /new /new/api/books /join "/join/$id" /AAAAAA; do [ "$(away "$hidden")" = 404 ] || fail "$hidden can be reached from outside"; done
+[ "$(code -X DELETE -H 'X-Blood-Drop: 1' "$url/new/api/sessions/$share")" = 204 ] || fail "sharing doesn't stop"
+for _ in $(seq 50); do [ "$(away /)" = 000 ] && break; sleep 0.2; done
+[ "$(away /)" = 000 ] || fail "it still serves outside"
 [ "$(docker exec "$name" id -u)" = 1000 ] || fail "it runs as root"
 docker stop -t 5 "$name" > /dev/null
 [ "$(docker inspect -f '{{.State.ExitCode}}' "$name")" = 0 ] || fail "it doesn't stop cleanly"

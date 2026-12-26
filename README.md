@@ -1,20 +1,32 @@
 # Blood Drop
 
-Send books from [Bindery](https://github.com/vavallee/bindery) to an e-reader's web browser. Pick them on your phone or computer, press Drop, then open the same address on the reader and download.
+Send books from [Bindery](https://github.com/vavallee/bindery) to an e-reader's web browser. Press Send under a book on your phone or computer, and it appears by itself on the reader's page with a Download button.
 
-An e-reader is recognised by its browser and lands on the list of open sessions. Everything else lands on the library.
+The address is the same everywhere: an e-reader is recognised by its browser and lands on its books, and everything else lands on the library. Bookmark it on the reader.
+
+Kindles don't know addresses that end in `.local`. Use the name your router gives the server, such as `http://umbrel.lan:3002`, or its IP address. The library page looks for such a name and shows it.
 
 - Kobo gets EPUBs as `.kepub.epub`, and Kindle as `.mobi`. If a book can't be converted, the reader is offered the original.
 - You can also add a file by hand: EPUB, MOBI, AZW3, PDF, CBZ, CBR or TXT.
-- A session disappears after 24 hours, or when you delete it.
+- A book disappears from the reader's page after 24 hours, or when you take it off.
+- You can share books with someone outside your network: see below.
 
 It is written in [Blood](https://blood-lang.org/), and began as a rebuild of [book-drop](https://github.com/eitan12345om/book-drop).
 
 ## Put a login in front of it
 
-Blood Drop has no accounts. Put a login in front of `/new` and everything below it: whoever opens it can see your library and make sessions. E-readers need these without a login: `/`, `/join` and everything below it, and `/health`.
+Blood Drop has no accounts. Put a login in front of `/new` and everything below it: whoever opens it can see your library and send books. E-readers need these without a login: `/`, `/join` and everything below it, and `/health`.
 
-Anyone on your network can open `/join` and download what is in the open sessions. Don't put Blood Drop on the public internet.
+Anyone on your network can open `/join` and download the books that are there. Don't put Blood Drop on the public internet.
+
+## Share outside
+
+Under "share outside", add books and make a link. Blood Drop then opens a [Cloudflare quick tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/), which needs no account, and shows a link, a code and a QR code to pass on. The address is random and new each time.
+
+- Through it, only the books of a link can be reached, by whoever has its code. The library, the reader's page and Bindery can't.
+- After 60 wrong codes in a minute, no code is accepted until the minute is over.
+- It closes when you stop sharing the last link, or after 24 hours. After a restart, or if the tunnel drops, the address changes and the page shows the new one.
+- The books pass through Cloudflare, which offers this without any promise that it stays up. Until you share something, nothing connects to it.
 
 ## Run it
 
@@ -29,12 +41,14 @@ Open `http://<your server>:3002`. The page asks once for Bindery's key, which is
 | `BINDERY_URL` | `http://localhost:8787` | Where the server reaches Bindery |
 | `BINDERY_API_KEY` | | Used instead of the key saved from the page |
 | `PORT` | `3002` | |
-| `DATA_DIR` | `/data` | Sessions, added files and the saved key |
-| `SESSION_HOURS` | `24` | How long a session lasts |
-| `MAX_BOOKS` | `20` | Books in one session |
+| `DATA_DIR` | `/data` | Sent and shared books, added files and the saved key |
+| `SESSION_HOURS` | `24` | How long a sent book or a link lasts |
+| `MAX_BOOKS` | `20` | Books in one link |
 | `MAX_FILE_MB` | `200` | One file |
-| `MAX_TOTAL_MB` | `2048` | Every session together |
+| `MAX_TOTAL_MB` | `2048` | Everything together |
 | `KEPUBIFY`, `KINDLING` | `kepubify`, `kindling-cli` | The converters, as names or paths |
+| `CLOUDFLARED` | `cloudflared` | Cloudflare's program for tunnels, as a name or path |
+| `SHARE_PORT` | `3003` | Used inside the container while sharing, and so is the next one |
 | `WEB_DIR` | `dist/web` | The built library page |
 
 An added file is held in memory while it arrives, and so is a book while its size is checked. Allow about three times `MAX_FILE_MB`.

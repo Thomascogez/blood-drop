@@ -6,6 +6,7 @@
 | The browser host of Blood's `ui.web`, changed where marked `blood-drop` | `web/js`, except `bridge.js` | MIT, Copyright (c) 2026 Anomaly |
 | [kepubify](https://github.com/pgaskin/kepubify) 5.1.0 | separate program in the image | MIT, Copyright (c) 2017-2026 Patrick Gaskin |
 | [kindling](https://github.com/open-greek/kindling) 0.46.4 | separate program in the image | MIT, Copyright (c) 2026 Open Greek |
+| [cloudflared](https://github.com/cloudflare/cloudflared) 2026.12.2 | separate program in the image, unchanged | Apache 2.0, in `/usr/share/doc/cloudflared/LICENSE` |
 | [Debian](https://www.debian.org/legal/licenses/) trixie | base of the image | several, listed in `/usr/share/doc` |
 
 The detection of e-readers and the rules for their file names follow [book-drop](https://github.com/eitan12345om/book-drop), MIT, Copyright 2020 djazz, Copyright 2026 eitan12345om.

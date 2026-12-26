@@ -1,4 +1,4 @@
-# Blood Drop, with the two converters it starts for Kobo and Kindle.
+# Blood Drop, with the programs it starts: a converter for Kobo, one for Kindle, and Cloudflare's tunnel.
 
 # Everything in Blood is built on the machine's own processor: the compiler doesn't run on an
 # imitated Intel one.
@@ -48,6 +48,18 @@ RUN set -eu; \
     curl -fsSL -o /kepubify "https://github.com/pgaskin/kepubify/releases/download/${KEPUBIFY_VERSION}/kepubify-linux-${arch}"; \
     echo "$sum  /kepubify" | sha256sum -c -; chmod 755 /kepubify
 
+FROM debian:trixie-slim AS cloudflared
+ARG CLOUDFLARED_VERSION=2026.12.2
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) arch=amd64 sum=758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2 ;; \
+      arm64) arch=arm64 sum=4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947 ;; \
+    esac; \
+    curl -fsSL -o /cloudflared "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-${arch}"; \
+    echo "$sum  /cloudflared" | sha256sum -c -; chmod 755 /cloudflared; \
+    curl -fsSL -o /cloudflared.LICENSE "https://raw.githubusercontent.com/cloudflare/cloudflared/${CLOUDFLARED_VERSION}/LICENSE"
+
 # There is no Linux arm64 download, so it is built from its pinned source.
 FROM rust:1-alpine AS kindling
 ARG KINDLING_VERSION=0.46.4
@@ -58,6 +70,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && useradd --uid 1000 --no-create-home --shell /usr/sbin/nologin drop && install -d -o 1000 -g 1000 /data
 COPY --from=kepubify /kepubify /usr/local/bin/kepubify
 COPY --from=kindling /usr/local/cargo/bin/kindling-cli /usr/local/bin/kindling-cli
+COPY --from=cloudflared /cloudflared /usr/local/bin/cloudflared
+COPY --from=cloudflared /cloudflared.LICENSE /usr/share/doc/cloudflared/LICENSE
 COPY --from=page /src/dist/web /app/web
 COPY --from=server /src/dist/blood-drop /app/blood-drop
 COPY THIRD-PARTY.md /app/
