@@ -72,7 +72,9 @@ pub fn library_page() -> html.Html {
     <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#ececea"><title>Blood Drop</title>
     <style>
-    html, body { margin: 0; height: 100%; background: #ececea }
+    html, body { margin: 0; height: 100% }
+    html { background: #ececea }
+    @media (max-width: 639px) { html { background: linear-gradient(#ececea 50%, #dcdcd8 50%) } }
     #surface { position: fixed; inset: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent }
     #surface canvas, #access, #access-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
     :is(#access, #access-overlay) input { background: transparent; border: 0; border-radius: 22px; padding: 0 18px; font: 16px "Helvetica Neue", Helvetica, Arial, sans-serif; color: #161616; caret-color: #e4202c; box-sizing: border-box; outline-offset: -2px }

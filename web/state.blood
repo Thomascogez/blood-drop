@@ -16,7 +16,9 @@ pub enum Msg {
     PickFile
     DropUpload(str)
     Create
+    /// Asks first: the same session has to be named twice.
     Delete(str)
+    Spare(str)
     Key(str)
     SaveKey
     Retry
@@ -56,6 +58,8 @@ pub struct State {
     creating: bool = false
     outcome: Outcome = .None
     sessions: Vec<shared.SessionSummary> = []
+    /// The session that one more press deletes.
+    doomed: str = ""
     /// One line above the button: what just happened, or why it didn't.
     notice: str = ""
     /// Good news for a screen reader. The page shows it as an open session.
@@ -177,7 +181,12 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.outcome = .None
             s.spoken = ""
         }
-        .Delete(id) => {
+        .Spare(id) => if s.doomed == id { s.doomed = "" }
+        .Delete(id) => if s.doomed != id {
+            s.doomed = id.clone()
+            cmds.after(std.time.millis(6000), .Spare(id))
+        } else {
+            s.doomed = ""
             s.notice = ""
             s.call(.Delete, shared.Call { method: "DELETE", path: "/new/api/sessions/$id" }, id)
         }
@@ -258,7 +267,10 @@ fn replied(mut s: State, r: shared.Reply) {
                 s.spoken = "Ready. On your reader, open ${s.reader_url}"
             }
         }
-        .Delete => if ok { s.sessions = s.sessions.filter { x => x.id != about } } else { s.notice = refusal(r) }
+        .Delete => if ok {
+            s.sessions = s.sessions.filter { x => x.id != about }
+            if s.sessions.is_empty() { s.outcome = .None }
+        } else { s.notice = refusal(r) }
         .File => {
             s.adding = false
             if !ok { s.notice = refusal(r) } else if r.status == 201 {

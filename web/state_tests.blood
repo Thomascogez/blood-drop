@@ -224,12 +224,24 @@ test "deleting takes the session away once the server has" {
     let s = opened()
     let _ = tell(mut s, .Retry)
     answer(mut s, taken(mut s)[1], 200, r#"[{"id":"s1","ago":"1 hour ago","books":2},{"id":"s2","ago":"1 hour ago","books":1}]"#)
+    // The first press only asks, and is forgotten after a while.
+    assert tell(mut s, .Delete("s1")) == [Msg.Spare("s1")]
+    assert taken(mut s).is_empty() && s.doomed == "s1"
+    let _ = tell(mut s, .Spare("s1"))
+    assert s.doomed.is_empty()
+    let _ = tell(mut s, .Delete("s2"))
+    let _ = tell(mut s, .Delete("s1"))
+    assert taken(mut s).is_empty()
     let _ = tell(mut s, .Delete("s1"))
     let call = taken(mut s)[0]
     assert call.method == "DELETE" && call.path == "/new/api/sessions/s1" && s.sessions.len() == 2
     answer(mut s, call, 204, "")
     assert s.sessions.len() == 1 && s.sessions[0].id == "s2"
-    let _ = tell(mut s, .Delete("s2"))
+    for _ in 0..2u64 { let _ = tell(mut s, .Delete("s2")) }
     answer(mut s, taken(mut s)[0], 0, "")
     assert s.sessions.len() == 1 && s.notice == "Blood Drop can't be reached."
+    s.outcome = .Ready
+    for _ in 0..2u64 { let _ = tell(mut s, .Delete("s2")) }
+    answer(mut s, taken(mut s)[0], 204, "")
+    assert s.sessions.is_empty() && s.headline() == "pick a book"
 }

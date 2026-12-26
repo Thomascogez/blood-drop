@@ -200,7 +200,7 @@ The idea: the reader is drawn on the page, and it is the basket. Its screen show
 - **Covers:** as many columns as fit, at least two, filling the width. Title on up to two lines, then the author. A picked book leaves a dashed outline with a drop in it. For screen readers each book is one switch named by title and author.
 - **Wide pages** (860 pt, or 640 pt when wider than high): the panel stands on the right, with the reader, a large count, "add a file" and the red button. Low windows get smaller words, and "add a file" moves to the top.
 - **Phones:** the panel lies under the covers, with the reader's top half, the count and a round button. It is low until something is picked or a session is open.
-- **Reader's screen:** picked books, newest first, then added files, then the address to open and the open sessions. Tapping a line takes it out, or deletes the session.
+- **Reader's screen:** picked books, newest first, then added files, then the address to open and the open sessions. Tapping a book's line takes it out. A session is deleted by its cross, pressed twice within 6 seconds. A title too long for its line takes two, in the author's place.
 - **Notices** stand by the button, except a refused key, which is explained at its field.
 - **Reader pages** stay black on white for e-ink, with the same rules and words, and no red.
 - Blood measures text slightly too narrow, so give text boxes a `Fill` or fixed width, never `Hug`.

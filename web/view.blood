@@ -77,7 +77,7 @@ fn mark(mut v: ui.View<Msg>, key: str, h: f32, color: ui.Color) {
         // Discs that grow from the tip to the belly: strokes too short to see, with round ends.
         for i in 0..28u64 {
             let t = (i + 1).to_f32() / 28.0
-            let r = 38.0 * t * (0.72 + 0.28 * t)
+            let r = 38.0 * t
             let y = 1.0 + 61.0 * t
             c.line(ui.canvas.Pt.new(38.0 * u, y * u), ui.canvas.Pt.new(38.0 * u + 0.01, y * u), ui.canvas.StrokeStyle { width: 2.0 * r * u, ink: color, caps: ui.CAP_ROUND })
         }
@@ -113,7 +113,7 @@ fn field(mut v: ui.View<Msg>, key: str, label: str, value: str, send: (move str)
             v.decorative()
             if value.is_empty() { write(mut v, "hint", hint, 24.0, ui.Font.sized(16.0, SANS), soft()) }
         }
-        let typed = v.style(ui.Style { font: ui.Font.sized(16.0, SANS), color: .Some(ink()), bg: .Some(none()), pad: ui.Insets.xy(18.0, 0.0) })
+        let typed = v.style(ui.Style { font: ui.Font { size_pt: 16.0, face: SANS, explicit_face: true, line_height: 24.0 }, color: .Some(ink()), bg: .Some(none()), pad: ui.Insets.xy(18.0, 0.0) })
         v.field("q", label, value, ui.FieldSpec { h: .Fill, style: typed }, send)
     }
 }
@@ -294,8 +294,7 @@ fn air(s: State, p: Plan, mut v: ui.View<Msg>) {
     let r = reader_at(s, p)
     let (h, art) = entry_size(page_room(r.w))
     let x = r.x + rim(r.w) + INSET
-    // A scrolling box starts its content inside its border.
-    let y = r.y + rim(r.w) + RULE + TOP + ((h - 1.0 - art) / 2.0)
+    let y = r.y + rim(r.w) + TOP + ((h - 1.0 - art) / 2.0)
     for b in s.picked { if b.id == id {
         v.col("air", ui.Box { h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.decorative()
@@ -307,14 +306,24 @@ fn air(s: State, p: Plan, mut v: ui.View<Msg>) {
 /// A line's words, and the name its cross has for a screen reader.
 struct Words { title: str, under: str, spoken: str }
 
-/// A line on the reader's page: a picture, two texts, and a cross. All of it is one button, called `act`.
-fn entry(mut v: ui.View<Msg>, key: str, room: f32, list: u64, book: Option<shared.Book>, landing: bool, words: Words, act: str, msg: Msg) {
+/// What pressing a line does: anywhere on it, or on its cross only, in a warning colour once `sure`.
+enum Press { Line(Msg), Cross(Msg, bool) }
+
+/// A line on the reader's page: a picture, two texts, and a cross.
+fn entry(mut v: ui.View<Msg>, key: str, room: f32, list: u64, book: Option<shared.Book>, landing: bool, words: Words, press: Press) {
     let big = room > 220.0
     let (h, art) = entry_size(room)
     let thumb = (art / 1.5).round()
     v.stack(key, ui.Box { h: .Fixed { pt: h } }) { mut v =>
         let hit = v.style(ui.Style { bg: .Some(none()), hover_bg: .Some(hue(0xf1f1ee)), pressed_bg: .Some(hue(0xe4e4e0)), color: .Some(none()) })
-        v.button_box(act, words.spoken, .Fill, .Fill, hit, msg.clone())
+        let sure = press is .Cross(_, true)
+        match press {
+            .Line(msg) => v.button_box("out", words.spoken, .Fill, .Fill, hit, msg.clone())
+            .Cross(msg, _) => v.row("side", ui.Box { h: .Fill }) { mut v =>
+                v.spacer("push", .Fill, .Fill)
+                v.button_box("delete", words.spoken, .Fixed { pt: 44.0 }, .Fixed { pt: h - 2.0 }, hit, msg.clone())
+            }
+        }
         v.col("sheet", ui.Box { h: .Fill }) { mut v =>
             v.decorative()
             v.row("face", ui.Box { h: .Fill, gap: 10.0, align: .Center }) { mut v =>
@@ -326,11 +335,18 @@ fn entry(mut v: ui.View<Msg>, key: str, room: f32, list: u64, book: Option<share
                 v.col("words", ui.Box {}) { mut v =>
                     let left = room - thumb - 34.0
                     let size: f32 = if big { 16.0 } else { 14.0 }
-                    write(mut v, "title", fit(words.title, size, left), size * 1.35, ui.Font.sized(size, MEDIUM), ink())
-                    if !words.under.is_empty() { write(mut v, "under", fit(words.under, size - 2.0, left), size * 1.2, ui.Font.sized(size - 2.0, SANS), soft()) }
+                    let lines = wrap(words.title, size, left)
+                    if lines.len() > 1 {
+                        // Volumes of a series differ at the end of their names, so the title goes before the author.
+                        write(mut v, "title0", fit(lines[0], size, left), size * 1.25, ui.Font.sized(size, MEDIUM), ink())
+                        write(mut v, "title1", fit(std.text.join(lines[1..].to_vec(), " "), size, left), size * 1.25, ui.Font.sized(size, MEDIUM), ink())
+                    } else {
+                        write(mut v, "title", fit(words.title, size, left), size * 1.35, ui.Font.sized(size, MEDIUM), ink())
+                        write(mut v, "under", fit(words.under, size - 2.0, left), size * 1.2, ui.Font.sized(size - 2.0, SANS), if sure { red() } else { soft() })
+                    }
                 }
                 v.canvas_static("cross", ui.Size { w: 14.0, h: 14.0 }) { mut c =>
-                    let st = ui.canvas.StrokeStyle { width: RULE, ink: soft(), caps: ui.CAP_ROUND }
+                    let st = ui.canvas.StrokeStyle { width: RULE, ink: if sure { red() } else { soft() }, caps: ui.CAP_ROUND }
                     c.line(ui.canvas.Pt.new(2.0, 2.0), ui.canvas.Pt.new(12.0, 12.0), st)
                     c.line(ui.canvas.Pt.new(12.0, 2.0), ui.canvas.Pt.new(2.0, 12.0), st)
                 }
@@ -348,28 +364,38 @@ fn reader(s: State, mut v: ui.View<Msg>, w: f32, h: f32, cut: bool) {
     let chin = if cut { 0.0 } else { (h * 0.13).round() }
     let corners = ui.CornerRadii { tl: round, tr: round, br: if cut { 0.0 } else { round }, bl: if cut { 0.0 } else { round } }
     let body = v.style(ui.Style { bg: .Some(hue(0xfafaf8)), border_w: RULE, border: .Some(ink()), radii: .Some(corners) })
-    v.col("reader", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: body, align: .Center, pad: ui.Insets { left: rim, top: rim, right: rim, bottom: 0.0 } }) { mut v =>
+    // A cut reader runs past the edge of the window.
+    let past: f32 = if cut { 24.0 } else { 0.0 }
+    v.col("reader", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h + past }, style: body, align: .Center, pad: ui.Insets { left: rim, top: rim, right: rim, bottom: 0.0 } }) { mut v =>
         let glass = v.style(ui.Style { bg: .Some(white()), border_w: RULE, border: .Some(ink()), radius: 3.0 })
         let room = page_room(w)
-        v.scroll("page", ui.Box { h: .Fixed { pt: h - rim - chin }, style: glass, pad: ui.Insets.xy(INSET, TOP) }) { mut v =>
-            for i in 0..s.picked.len() {
-                let b = s.picked[s.picked.len() - 1 - i]
-                entry(mut v, "in${b.id}", room, s.list, .Some(b.clone()), s.landing == .Some(b.id), Words { title: b.title.clone(), under: b.author.clone(), spoken: "Take out ${b.title}" }, "out", .Toggle(b.id))
-            }
-            for u in s.uploads { entry(mut v, "file-${u.id}", room, s.list, .None, false, Words { title: u.name.clone(), under: "added file", spoken: "Take out ${u.name}" }, "out", .DropUpload(u.id.clone())) }
-            if !s.sessions.is_empty() {
-                gap(mut v, "a0", 8.0)
-                write(mut v, "open", "open on your reader", 18.0, ui.Font.sized(13.0, SANS), soft())
-                let at = s.reader_url.strip_prefix("http://") ?? s.reader_url
-                write(mut v, "address", at, 22.0, ui.Font.sized(between(room / reach(at, 1.0), 10.0, 17.0), MEDIUM), ink())
-                gap(mut v, "a1", 4.0)
-                for x in s.sessions {
-                    let books = if x.books == 1 { "1 book" } else { "${x.books} books" }
-                    entry(mut v, x.id, room, s.list, .None, false, Words { title: books.clone(), under: x.ago.clone(), spoken: "Delete $books, ${x.ago}" }, "delete", .Delete(x.id.clone()))
+        v.stack("screen", ui.Box { h: .Fixed { pt: h - rim - chin + past } }) { mut v =>
+            v.rect("glass", ui.Box { style: glass, w: .Fill, h: .Fill })
+            v.scroll("page", ui.Box { h: .Fixed { pt: h - rim - chin }, pad: ui.Insets.xy(INSET, TOP) }) { mut v =>
+                for i in 0..s.picked.len() {
+                    let b = s.picked[s.picked.len() - 1 - i]
+                    entry(mut v, "in${b.id}", room, s.list, .Some(b.clone()), s.landing == .Some(b.id), Words { title: b.title.clone(), under: b.author.clone(), spoken: "Take out ${b.title}" }, .Line(.Toggle(b.id)))
                 }
-            } else if s.count() == 0 {
-                gap(mut v, "h0", 8.0)
-                tell_all(mut v, "hint", "Books you pick land here.", if room > 220.0 { 16.0 } else { 14.0 }, room)
+                for u in s.uploads { entry(mut v, "file-${u.id}", room, s.list, .None, false, Words { title: u.name.clone(), under: "added file", spoken: "Take out ${u.name}" }, .Line(.DropUpload(u.id.clone()))) }
+                if !s.sessions.is_empty() {
+                    gap(mut v, "a0", 8.0)
+                    write(mut v, "open", "open on your reader", 18.0, ui.Font.sized(13.0, SANS), soft())
+                    let at = s.reader_url.strip_prefix("http://") ?? s.reader_url
+                    let size = between(room / reach(at, 1.0), 10.0, if room > 220.0 { 28.0 } else { 22.0 })
+                    write(mut v, "address", at, size * 1.3, ui.Font.sized(size, MEDIUM), ink())
+                    gap(mut v, "a1", 4.0)
+                    for x in s.sessions {
+                        let sure = s.doomed == x.id
+                        let books = if x.books == 1 { "1 book" } else { "${x.books} books" }
+                        entry(mut v, x.id, room, s.list, .None, false, Words {
+                            title: books.clone(), under: if sure { "delete?" } else { x.ago.clone() }
+                            spoken: if sure { "Really delete $books, ${x.ago}" } else { "Delete $books, ${x.ago}" }
+                        }, .Cross(.Delete(x.id.clone()), sure))
+                    }
+                } else if s.count() == 0 {
+                    gap(mut v, "h0", 8.0)
+                    tell_all(mut v, "hint", "Books you pick land here.", if room > 220.0 { 16.0 } else { 14.0 }, room)
+                }
             }
         }
         if !cut {

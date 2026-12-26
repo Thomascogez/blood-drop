@@ -30,7 +30,7 @@ fn in_panel(wide: bool, name: str) -> ui.Id {
     if wide { tray.child(name) } else if name == "reader" { tray.child("line").child(name) } else { tray.child("line").child("side").child(name) }
 }
 
-fn page_id() -> ui.Id { in_panel(false, "reader").child("page") }
+fn page_id() -> ui.Id { in_panel(false, "reader").child("screen").child("page") }
 
 test "a book is one switch named by its title and author, and lands in the reader" {
     let s = opened()
@@ -155,7 +155,14 @@ test "a session shows where to open it and can be deleted" {
     s.sessions = [shared.SessionSummary { id: "s1", ago: "1 hour ago", books: 2 }]
     let look = phone(s)
     assert words(look).contains("umbrel.local:3002") && words(look).contains("2 books") && words(look).contains("1 hour ago")
-    look.win.input_with(mut s, .Activate { id: page_id().child("s1").child("delete") }, draw, on)
+    let cross = page_id().child("s1").child("side").child("delete")
+    // Only the cross deletes, and only when pressed twice.
+    assert place(look, cross).w == 44.0 && place(look, cross).h >= 44.0
+    look.win.input_with(mut s, .Activate { id: cross }, draw, on)
+    assert s.calls.is_empty()
+    let asked = phone(s)
+    assert words(asked).contains("Really delete 2 books, 1 hour ago")
+    asked.win.input_with(mut s, .Activate { id: cross }, draw, on)
     assert s.calls[0].method == "DELETE" && s.calls[0].path == "/new/api/sessions/s1"
 }
 
@@ -184,7 +191,7 @@ test "the button fits every screen, with a notice, books in and an open session"
         let look = seen(s, w, h)
         let go = place(look, in_panel(plan(w, h).wide, "go"))
         assert go.x > 0.0 && go.y + go.h <= h && go.x + go.w <= w && go.h >= 44.0
-        let page = place(look, in_panel(plan(w, h).wide, "reader").child("page"))
+        let page = place(look, in_panel(plan(w, h).wide, "reader").child("screen").child("page"))
         assert page.h >= 80.0 && page.w >= 120.0
         let head = place(look, in_panel(plan(w, h).wide, "headline"))
         assert head.w > 0.0 && head.y + head.h <= go.y
@@ -198,7 +205,7 @@ test "a picked cover flies over the page to its place in the reader" {
     assert tell(mut s, .Toggle(4)) == [Msg.Landed(4)]
     for (w, h) in [(320.0f32, 568.0f32), (390.0, 844.0), (844.0, 390.0), (1280.0, 800.0)] {
         s.landing = .Some(4)
-        let page = in_panel(plan(w, h).wide, "reader").child("page")
+        let page = in_panel(plan(w, h).wide, "reader").child("screen").child("page")
         let thumb = page.child("in4").child("sheet").child("face").child("cover").child("art")
         let flying = seen(s, w, h)
         assert flying.win.rect_of(thumb) is .None
@@ -236,4 +243,12 @@ test "a refused key is explained at its field, and an address is written once" {
     assert s.notice.is_empty() && s.spoken == "Ready. On your reader, open http://umbrel.local:3002"
     let _ = tell(mut s, .Toggle(3))
     assert s.spoken.is_empty()
+}
+
+test "two volumes of a series can be told apart in a phone's reader" {
+    let s = opened()
+    s.books[1].title = "Le Comte de Monte-Cristo, tome 1"
+    let _ = tell(mut s, .Toggle(2))
+    let line = page_id().child("in2").child("sheet").child("face").child("words")
+    assert phone(s).win.rect_of(line.child("title1")) != .None
 }
