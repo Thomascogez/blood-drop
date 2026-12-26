@@ -199,3 +199,22 @@ Asked for by the user on 2026-12-26: take the style from blood-lang.org. Referen
 - **Words:** short and lower case, except the button ("DROP 2 BOOKS") and stamps.
 - **Reader pages** stay black on white for e-ink, with the same words and square shapes, and no web fonts or red.
 - Blood measures text slightly too narrow, so give text boxes a `Fill` or fixed width, never `Hug`. Plain text has no background of its own.
+
+## Motion and sound
+
+Also asked for by the user on 2026-12-26: "motion, sound effects, like the og website". Library page only; reader pages have neither.
+
+| When | Motion | Sound |
+| --- | --- | --- |
+| Pick a book | The stamp comes down at 1.3 times its size and springs to rest (`duration: 0.2, bounce: 0.45`); wine-red ink blooms under the finger | `copy` |
+| Unpick | The stamp goes; a small push in the ink | `tick` |
+| Press the logo's drop | It dips and springs back; ink bloom | `drop` |
+| Create a session | Ink bloom | `drop`, then `check` when it exists |
+| Something failed | None | `reject` |
+| Always | The ink drifts slowly and follows the finger | None |
+
+- `web/js/ink.js` and `web/js/sound.js` are adapted from Blood's site (MIT). Its programs `blood_motion.wasm` and `blood_sfx.wasm` are in `web/wasm`, as binaries: their source isn't in the Blood repository. Both have no imports.
+- Blood asks for effects through the bridge: a call with method `CUE` and the cue's name as its path (`copy`, `tick`, `drop`, `check`, `reject`, `mute`, `unmute`). It gets no reply.
+- "sound on" / "sound off" sits top right. Sound starts on, as on the site, and the choice is remembered.
+- With the system's reduced motion setting, the ink is a still picture. Sound follows only its own switch.
+- When nobody touches the page the ink draws at most 20 frames a second, and none while the page is hidden. Without WebGL2 the ground stays plain.
