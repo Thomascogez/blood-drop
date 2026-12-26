@@ -1,0 +1,151 @@
+/// The part of Bindery's API this app uses (checked against v1.58.0). It only ever reads.
+namespace server
+
+@derive(Eq, Show, Copy)
+pub enum BinderyError {
+    BadKey
+    /// It can't be reached, or answers something that isn't its API.
+    Down
+    /// It has no such book, or the book has no file or cover.
+    Missing
+    TooLarge
+}
+
+pub struct Bindery { pub url: str, pub key: str }
+
+/// `name` is the last part of the file's path on Bindery.
+@derive(Eq, Show)
+pub struct BookFile { pub title: str, pub name: str }
+
+priv const PAGE: u64 = 50
+priv const MAX_JSON: u64 = 16_777_216
+priv const MAX_COVER: u64 = 5_242_880
+priv const CHUNK: u64 = 262_144
+
+@derive(std.Json)
+struct RawAuthor { authorName: str = "" }
+
+@derive(std.Json)
+struct RawBook { id: u64, title: str = "", imageUrl: str = "", ebookFilePath: str = "", author: Option<RawAuthor> }
+
+@derive(std.Json)
+struct RawPage { items: Vec<RawBook>, total: u64 }
+
+/// Opens `url`, which must be on Bindery: the key goes with it. An answer other than 200 is a
+/// failure, with its body closed.
+fn Bindery.open(b: Bindery, url: str, total_ms: u64) -> http.BodyHandle needs { http.Client } fails { BinderyError } {
+    let opened = try {
+        let req = http.ClientRequest.get(url).with_header("X-Api-Key", b.key)?.with_timeout(http.ClientTimeout { total_ms })
+        http.Client.open(req)?
+    } catch { _ => fail .Down }
+    let (status, _, body) = http.OpenedResponse.into_parts(move opened)
+    if status == 200 { return body }
+    http.Client.close_body_quiet(move body)
+    match status {
+        401 | 403 => fail .BadKey
+        404 => fail .Missing
+        _ => fail .Down
+    }
+}
+
+/// The whole answer at `url`, up to `max` bytes.
+fn Bindery.read(b: Bindery, url: str, max: u64) -> Vec<u8> needs { http.Client } fails { BinderyError } {
+    let body = b.open(url, 60_000)?
+    defer http.Client.close_body_quiet(move body)
+    let out: Vec<u8> = []
+    while true {
+        let chunk = try { http.Client.read_body(mut body, CHUNK)? } catch { _ => fail .Down }
+        if chunk.data.len() > max - out.len() { fail .TooLarge }
+        for x in chunk.data { out.push(x) }
+        if chunk.done { break }
+    }
+    out
+}
+
+fn Bindery.json<T: std.Json>(b: Bindery, path: str) -> T needs { http.Client } fails { BinderyError } {
+    let bytes = try { b.read("${b.url}$path", MAX_JSON)? } catch { BinderyError.TooLarge => fail .Down, e => fail e }
+    try { std.json.decode<T>(std.bytes.to_str(bytes)?)? } catch { _ => fail .Down }
+}
+
+/// The imported books matching `query`, 50 at a time from `offset`. Books with only an audiobook
+/// are left out, so a page can hold fewer.
+pub fn Bindery.search(b: Bindery, query: str, offset: u64) -> shared.BookPage needs { http.Client } fails { BinderyError } {
+    let path = "/api/v1/book?status=imported&limit=$PAGE&offset=$offset&search="
+    std.url.encode_component(mut path, query)
+    let raw = b.json<RawPage>(path)?
+    let items: Vec<shared.Book> = []
+    for r in raw.items {
+        if r.ebookFilePath.is_empty() { continue }
+        items.push(shared.Book {
+            id: r.id, title: r.title.clone()
+            author: if r.author is .Some(a) { a.authorName.clone() } else { "" }
+            format: ext_of(last_part(r.ebookFilePath)).upper(), cover: !r.imageUrl.is_empty()
+        })
+    }
+    let next = offset.checked_add(PAGE) ?? raw.total
+    shared.BookPage { items, total: raw.total, next_offset: if next < raw.total { .Some(next) } else { .None } }
+}
+
+fn last_part(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+fn Bindery.book(b: Bindery, id: u64) -> RawBook needs { http.Client } fails { BinderyError } { b.json<RawBook>("/api/v1/book/$id")? }
+
+pub fn Bindery.file(b: Bindery, id: u64) -> BookFile needs { http.Client } fails { BinderyError } {
+    let raw = b.book(id)?
+    if raw.ebookFilePath.is_empty() { fail .Missing }
+    BookFile { title: raw.title.clone(), name: last_part(raw.ebookFilePath) }
+}
+
+/// The cover's media type and bytes. Bindery gives covers as paths on itself; anything else is
+/// refused, so the key can't be sent to another server.
+pub fn Bindery.cover(b: Bindery, id: u64) -> (str, Vec<u8>) needs { http.Client } fails { BinderyError } {
+    let path = b.book(id)?.imageUrl
+    if !path.starts_with("/") || path.starts_with("//") || path.contains(" ") { fail .Missing }
+    let bytes = b.read("${origin(b.url)}$path", MAX_COVER)?
+    let .Some(kind) = picture_kind(bytes) else { fail .Missing }
+    (kind, bytes)
+}
+
+/// `url` up to its path: the scheme, host and port.
+fn origin(url: str) -> str {
+    let host_at = (url.find("://") ?? 0) + 3
+    let end = url.find_from("/", host_at) ?? url.len()
+    url[0..end].clone()
+}
+
+/// The media type of a JPEG, PNG, GIF or WebP, judged by how it starts.
+fn picture_kind(b: [u8]) -> Option<str> {
+    if starts(b, 0, b"\xFF\xD8\xFF") { .Some("image/jpeg") }
+    else if starts(b, 0, b"\x89PNG") { .Some("image/png") }
+    else if starts(b, 0, b"GIF8") { .Some("image/gif") }
+    else if starts(b, 0, b"RIFF") && starts(b, 8, b"WEBP") { .Some("image/webp") }
+    else { .None }
+}
+
+/// Whether `b` has `want` at `at`.
+fn starts(b: [u8], at: u64, want: [u8]) -> bool {
+    if b.len() < at + want.len() { return false }
+    for i in 0..want.len() { if b[at + i] != want[i] { return false } }
+    true
+}
+
+/// Saves the book's file at `path` and returns its size. On any failure nothing stays there.
+pub fn Bindery.save(b: Bindery, id: u64, path: str, max: u64) -> u64 needs { http.Client, std.sys.Fs } fails { BinderyError, std.sys.IoError } {
+    let body = b.open("${b.url}/api/v1/book/$id/file?format=ebook", 600_000)?
+    defer http.Client.close_body_quiet(move body)
+    errdefer std.sys.Fs.remove(path) ?? ()
+    let fd = std.sys.Fs.open(path, .Truncate)?
+    defer std.sys.Fs.close(move fd) ?? ()
+    let total: u64 = 0
+    while true {
+        let chunk = try { http.Client.read_body(mut body, CHUNK)? } catch { _ => fail BinderyError.Down }
+        total += chunk.data.len()
+        if total > max { fail BinderyError.TooLarge }
+        std.sys.Fs.write_all(fd, chunk.data)?
+        if chunk.done { break }
+    }
+    total
+}

@@ -1,0 +1,139 @@
+namespace server
+
+fn lib() -> Bindery { Bindery { url: "http://bindery:8787", key: "k3y" } }
+
+/// A stub that answers every request with `status` and `body`.
+fn answers(status: u16, body: str) -> http.ClientStubConfig {
+    http.ClientStubConfig.empty().with_default_reply(.Ok { status, body: std.bytes.of_str(body) })
+}
+
+fn search_failure() -> Option<BinderyError> needs { http.Client } {
+    try { let _ = lib().search("", 0)?; .None } catch { e => .Some(e) }
+}
+
+const TWO: str = r#"{"items":[
+    {"id":7,"title":"L'Étranger","imageUrl":"/api/v1/images?url=x","ebookFilePath":"/books/Camus/L'Étranger.epub","author":{"authorName":"Albert Camus"},"extra":null},
+    {"id":8,"title":"Audio only","imageUrl":"","ebookFilePath":"","author":{"authorName":"A"}},
+    {"id":9,"title":"No author","imageUrl":"","ebookFilePath":"/books/x.PDF"}
+],"total":120,"limit":50,"offset":0}"#
+
+test "a search asks Bindery for imported books and keeps those with a file" {
+    provide { http.Client.Stub(answers(200, TWO)) } {
+        let page = lib().search("étranger", 0)?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1
+        assert sent[0].url == "http://bindery:8787/api/v1/book?status=imported&limit=50&offset=0&search=%C3%A9tranger"
+        assert sent[0].method == .Get
+        assert sent[0].headers.get("X-Api-Key") == .Some("k3y")
+        assert page.items == [
+            shared.Book { id: 7, title: "L'Étranger", author: "Albert Camus", format: "EPUB", cover: true }
+            shared.Book { id: 9, title: "No author", author: "", format: "PDF", cover: false }
+        ]
+        assert page.total == 120
+        assert page.next_offset == .Some(50)
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "the last page has nothing after it" {
+    provide { http.Client.Stub(answers(200, TWO)) } {
+        assert lib().search("", 100)?.next_offset == .None
+        assert lib().search("", 50)?.next_offset == .Some(100)
+        assert lib().search("", std.u64.MAX)?.next_offset == .None
+    }
+}
+
+test "Bindery's refusals and faults are told apart" {
+    for (status, body, want) in [
+        (401u16, "", BinderyError.BadKey), (403u16, "", BinderyError.BadKey), (404u16, "", BinderyError.Missing),
+        (500u16, "", BinderyError.Down), (200u16, "<html>", BinderyError.Down), (200u16, r#"{"items":7}"#, BinderyError.Down),
+    ] {
+        provide { http.Client.Stub(answers(status, body)) } {
+            assert search_failure() == .Some(want)
+        }
+    }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        assert search_failure() == .Some(.Down)
+    }
+}
+
+test "a book's file is named after its path" {
+    provide { http.Client.Stub(answers(200, r#"{"id":7,"title":"L'Étranger","imageUrl":"","ebookFilePath":"/books/Camus/L'Étranger.epub"}"#)) } {
+        let f = lib().file(7)?
+        assert f.title == "L'Étranger" && f.name == "L'Étranger.epub"
+        assert http.ClientStubCtrl.requests()[0].url == "http://bindery:8787/api/v1/book/7"
+    }
+    provide { http.Client.Stub(answers(200, r#"{"id":7,"title":"T","imageUrl":"","ebookFilePath":""}"#)) } {
+        let missing = try { let _ = lib().file(7)?; false } catch { e => e == .Missing }
+        assert missing
+    }
+}
+
+const PNG: [u8; 9] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00]
+
+fn cover_of(image_url: str, move picture: Vec<u8>) -> (Option<str>, Vec<str>) {
+    let book = "{\"id\":7,\"title\":\"T\",\"imageUrl\":\"$image_url\",\"ebookFilePath\":\"/a.epub\"}"
+    let cfg = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact { path: "/api/v1/book/7" }, 200, book))
+        .with_default_reply(.Ok { status: 200, body: move picture })
+    provide { http.Client.Stub(move cfg) } {
+        let kind = try { let (k, _) = lib().cover(7)?; Option.Some(k) } catch { e => if e == .TooLarge { .Some("too large") } else { .None } }
+        (kind, http.ClientStubCtrl.requests().map { r => r.url.clone() })
+    }
+}
+
+test "a cover comes from Bindery and is a picture" {
+    let (kind, urls) = cover_of("/api/v1/images?url=https%3A%2F%2Fx.test%2Fa.png", PNG.to_vec())
+    assert kind == .Some("image/png")
+    assert urls[1] == "http://bindery:8787/api/v1/images?url=https%3A%2F%2Fx.test%2Fa.png"
+    let (jpeg, _) = cover_of("/c", b"\xFF\xD8\xFF\xE0".to_vec())
+    assert jpeg == .Some("image/jpeg")
+    let (gif, _) = cover_of("/c", b"GIF89a".to_vec())
+    assert gif == .Some("image/gif")
+    let (webp, _) = cover_of("/c", b"RIFF\x00\x00\x00\x00WEBPVP8 ".to_vec())
+    assert webp == .Some("image/webp")
+    let (svg, _) = cover_of("/c", b"<svg onload='x'>".to_vec())
+    assert svg == .None
+}
+
+test "no cover is fetched from anywhere else" {
+    for url in ["", "https://evil.test/a.png", "//evil.test/a.png", "a.png", "/a b"] {
+        let (kind, urls) = cover_of(url, PNG.to_vec())
+        assert kind == .None
+        assert urls.len() == 1
+    }
+}
+
+test "a cover over 5 MB is refused" {
+    let (kind, _) = cover_of("/c", Vec.filled<u8>(5_242_881, 0x89))
+    assert kind == .Some("too large")
+}
+
+test "a file is saved whole" {
+    provide { std.sys.MemFs, http.Client.Stub(answers(200, "PK-0123456789").with_chunk_size(4)) } {
+        assert lib().save(7, "/a.epub", 13)? == 13
+        assert std.sys.Fs.read_text("/a.epub")? == "PK-0123456789"
+        assert http.ClientStubCtrl.requests()[0].url == "http://bindery:8787/api/v1/book/7/file?format=ebook"
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "a file that is too large, refused or cut short is not kept" {
+    provide { std.sys.MemFs, http.Client.Stub(answers(200, "PK-0123456789").with_chunk_size(4)) } {
+        assert save_failure() == .Some(.TooLarge)
+        assert !std.sys.Fs.exists("/a.epub")?
+    }
+    provide { std.sys.MemFs, http.Client.Stub(answers(404, "no")) } {
+        assert save_failure() == .Some(.Missing)
+        assert !std.sys.Fs.exists("/a.epub")?
+    }
+    let cut = http.ClientStubConfig.empty().with_default_reply(.BodyErr { prefix: b"PK".to_vec(), kind: .Transport { detail: "gone" } })
+    provide { std.sys.MemFs, http.Client.Stub(move cut) } {
+        assert save_failure() == .Some(.Down)
+        assert !std.sys.Fs.exists("/a.epub")?
+    }
+}
+
+fn save_failure() -> Option<BinderyError> needs { http.Client, std.sys.Fs } {
+    try { let _ = lib().save(7, "/a.epub", 12)?; .None } catch { std.sys.IoError { .. } => .None, e => .Some(e) }
+}
