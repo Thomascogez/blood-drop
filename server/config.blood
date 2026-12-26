@@ -15,7 +15,10 @@ pub struct Config {
     pub env_key: str
     /// The built library page: `scripts/build-web.sh` puts it in `dist/web`.
     pub web_dir: str
-    /// The converters, as names or paths.
+    /// Opens the way in from outside while something is shared.
+    pub cloudflared: str
+    /// Where shared books are served, to this machine only; the next port tells how the tunnel is.
+    pub share_port: u16
     pub kepubify: str
     pub kindling: str
 }
@@ -39,6 +42,8 @@ pub fn Config.load() -> Config needs { std.sys.Env } fails { ConfigError } {
         max_total: number("MAX_TOTAL_MB", 2_048, 1_048_576)? * MB
         env_key: setting("BINDERY_API_KEY", "")
         web_dir: setting("WEB_DIR", "dist/web")
+        cloudflared: setting("CLOUDFLARED", "cloudflared")
+        share_port: number("SHARE_PORT", 3003, 65_534)?.to_u16()
         kepubify: setting("KEPUBIFY", "kepubify")
         kindling: setting("KINDLING", "kindling-cli")
     }

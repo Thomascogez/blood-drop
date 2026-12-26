@@ -9,11 +9,11 @@ namespace server
 
 /// `id` is the file's place in its session, from `0`.
 @derive(std.Json, Eq, Show)
-pub struct SessionFile { pub id: str, pub name: str, pub size: u64 }
+pub struct SessionFile { pub id: str, pub name: str, pub size: u64, pub title: str = "", pub book: Option<u64> = .None }
 
-/// `created_at` is in Unix seconds.
+/// `created_at` is in Unix seconds. One shared outside has a `code`; the others are for the reader at home.
 @derive(std.Json, Eq, Show)
-pub struct Session { pub id: str, pub created_at: u64, pub files: Vec<SessionFile> }
+pub struct Session { pub id: str, pub created_at: u64, pub files: Vec<SessionFile>, pub code: str = "" }
 
 @derive(Eq, Show)
 pub enum SessionError {
@@ -47,6 +47,10 @@ pub layer Turn.One: Turn {
 priv const LEFTOVER_S: u64 = 3_600
 priv const ID_BYTES: u64 = 16
 
+/// What codes are made of: nothing that looks like something else.
+priv const CODE_CHARS: str = "23456789ACDEFGHJKLMNPRSTUVWXYZ"
+priv const CODE_LEN: u64 = 6
+
 fn sessions_dir(c: Config) -> str { "${c.data_dir}/sessions" }
 fn uploads_dir(c: Config) -> str { "${c.data_dir}/uploads" }
 
@@ -59,6 +63,37 @@ fn is_id(id: str) -> bool {
 fn new_id() -> str needs { std.sys.Random } fails { std.sys.IoError } {
     let bytes = try { std.sys.Random.bytes(ID_BYTES)? } catch { e => fail std.sys.io_of(e.code, "random") }
     std.enc.hex_str(bytes)
+}
+
+/// A code nobody can guess in a day, and anybody can type.
+fn new_code() -> str needs { std.sys.Random } fails { std.sys.IoError } {
+    let chars = std.bytes.of_str(CODE_CHARS)
+    let out = std.bytes.Bytes.new()
+    while out.len() < CODE_LEN {
+        let bytes = try { std.sys.Random.bytes(ID_BYTES)? } catch { e => fail std.sys.io_of(e.code, "random") }
+        // Leaving out the last few values keeps every character as likely as the others.
+        for b in bytes { if b < 240 && out.len() < CODE_LEN { out.push_byte(chars[b.to_u64() % chars.len()]) } }
+    }
+    out.to_str() ?? ""
+}
+
+/// The open sharing under `code`, as someone typed it.
+pub fn shared_as(c: Config, code: str) -> Option<Session> needs { std.sys.Clock, std.sys.Fs } {
+    let typed = code.trim().upper()
+    if typed.len() != CODE_LEN { return .None }
+    for s in shares(c) { if s.code == typed { return .Some(s.clone()) } }
+    .None
+}
+
+/// What is shared outside, and what is for the reader at home. Newest first.
+pub fn shares(c: Config) -> Vec<Session> needs { std.sys.Clock, std.sys.Fs } { list(c).filter { s => !s.code.is_empty() } }
+pub fn at_home(c: Config) -> Vec<Session> needs { std.sys.Clock, std.sys.Fs } { list(c).filter { s => s.code.is_empty() } }
+
+/// What to call `f`: its title in Bindery, or its name without the extension.
+pub fn title_of(f: SessionFile) -> str {
+    if !f.title.is_empty() { return f.title.clone() }
+    let (stem, _) = split_ext(f.name)
+    stem
 }
 
 fn now_s() -> u64 needs { std.sys.Clock } { seconds(std.sys.Clock.wall()) }
@@ -156,7 +191,7 @@ pub fn create(c: Config, b: Option<Bindery>, req: shared.CreateSession) -> Sessi
     let dir = "${sessions_dir(c)}/$id"
     std.sys.Fs.make_dir_all("$dir/files")?
     errdefer std.sys.Fs.remove_tree(dir) ?? ()
-    let s = Session { id, created_at: 0, files: [] }
+    let s = Session { id, created_at: 0, files: [], code: if req.outside { new_code()? } else { "" } }
     let room = c.max_total.saturating_sub(used(c))
     for book in req.book_ids {
         let .Some(lib) = b else { fail SessionError.NoKey }
@@ -180,7 +215,7 @@ pub fn create(c: Config, b: Option<Bindery>, req: shared.CreateSession) -> Sessi
 fn take_book(c: Config, lib: Bindery, s: Session, book: u64, room: u64) -> SessionFile
     needs { http.Client, std.sys.Fs } fails { SessionError, std.sys.IoError } {
     let info = try { lib.file(book)? } catch { e => fail SessionError.Book { title: "Book $book", reason: reason(e, "it") } }
-    let f = SessionFile { id: "${s.files.len()}", name: free_name(s.files, safe_name(info.name)), size: 0 }
+    let f = SessionFile { id: "${s.files.len()}", name: free_name(s.files, safe_name(info.name)), size: 0, title: info.title.clone(), book: .Some(book) }
     f.size = try { lib.save(book, file_path(c, s, f), if room < c.max_file { room } else { c.max_file })? } catch {
         std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
         e => {

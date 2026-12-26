@@ -20,6 +20,10 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.WorkerLimitEx
             return
         }
     }
+    if std.sys.Env.var(OUTSIDE) is .Some(_) {
+        provide { std.tasks.PoolTasks } { serve_outside(c)? }
+        return
+    }
     // Long enough for the largest file on a slow Wi-Fi, in either direction.
     let web = http.Config { max_body: c.max_file, idle_ms: 600_000, read_progress_ms: 30_000, write_ms: 600_000 }
     let client = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
@@ -33,19 +37,26 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.WorkerLimitEx
                 addr: http.ANY_ADDR, port: c.port, tick_ms: .Some(SWEEP_MS), config: web
             })?
             defer handle.release()
+            let ending: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
             sweep(c)
             clear_work(c)
+            forget_programs(c)
             std.sys.Stdio.eprintln("Blood Drop listens on port ${c.port}.")
             let broken = false
             scope {
                 let workers = fork { pool.run() }
+                let outside = fork { keep(c, ending, .Server) }
+                let tunnel = fork { keep(c, ending, .Tunnel) }
                 provide { http.WorkerLane.FromPool(pool), Ticker.Sweep(c) } {
                     provide { Exchange.Drop(c.clone()), http.PipeLane.None } { 
                         srv.run_on_signals(stop) ?? { broken = true }
                     }
                 }
+                ending.store(true, .Release)
                 pool.close()
                 workers.join_ok()
+                outside.join_ok()
+                tunnel.join_ok()
             }
             // Docker starts it again only when it ends with an error.
             if broken {

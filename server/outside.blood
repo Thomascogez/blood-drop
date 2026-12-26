@@ -1,0 +1,164 @@
+/// The way in from outside. While something is shared, two more programs run: this one again, as a
+/// server that only this machine can reach and that has the shared books and nothing else (no
+/// library, no list, no page for home); and `cloudflared`, which holds a tunnel open to it from a
+/// random public address.
+namespace server
+
+priv const DOOR: u32 = 1
+priv const SHARED: u32 = 2
+priv const SHARED_FILE: u32 = 3
+
+/// Wrong codes allowed in one minute, from everybody together. There are 729 million codes.
+priv const WRONG_MOST: u64 = 60
+priv const MINUTE_S: u64 = 60
+
+/// Counts the wrong codes of the current minute.
+pub shareable service Guesses {
+    fn wrong(now: u64)
+    fn too_many(now: u64) -> bool
+}
+
+@derive(Copy)
+struct Minute { at: u64, wrong: u64 }
+
+pub layer Guesses.Live: Guesses {
+    let seen: std.sync.Mutex<Minute> = std.sync.Mutex.new<Minute>(Minute { at: 0, wrong: 0 })
+    fn wrong(now: u64) {
+        let at = now / MINUTE_S
+        seen.with { mut m => { m = Minute { at, wrong: if m.at == at { m.wrong + 1 } else { 1 } } } }
+    }
+    fn too_many(now: u64) -> bool { seen.with { m => m.at == now / MINUTE_S && m.wrong >= WRONG_MOST } }
+}
+
+pub layer Exchange.Outside(move c: Config): http.Exchange needs { Benches, Downloads, Guesses, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add_with_plan(.Get, "/", DOOR, .Worker { max_bytes: .Some(0) })?
+        b.add_with_plan(.Get, "/{code}", SHARED, .Worker { max_bytes: .Some(0) })?
+        b.add_with_plan(.Get, "/{code}/{file}/{name}", SHARED_FILE, .Worker { max_bytes: .Some(0) })?
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome { answer_outside(c, meta, req) }
+    fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep { next_piece(meta, mut out) }
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) { Downloads.stop(meta.conn_id.raw()) }
+}
+
+pub layer WorkerHandler.Outside(move c: Config): http.WorkerHandler needs { Benches, Downloads, Guesses, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome { answer_outside(c, meta, req) }
+}
+
+fn answer_outside(c: Config, meta: http.RequestMeta, req: http.Request) -> http.Outcome
+    needs { Benches, Downloads, Guesses, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let typed = match meta.route_id {
+        DOOR => query(req, "code")
+        SHARED | SHARED_FILE => req.param(0) ?? ""
+        _ => return reply(http.Response.status(meta.match_status))
+    }
+    if typed.is_empty() { return reply(http.Response.html(200, code_page(false))) }
+    if Guesses.too_many(now_s()) { return reply(http.Response.text(429, "Too many wrong codes. Try again in a minute.")) }
+    let .Some(s) = shared_as(c, typed) else {
+        Guesses.wrong(now_s())
+        return reply(http.Response.html(404, code_page(true)))
+    }
+    match meta.route_id {
+        DOOR => reply(http.Response.empty(302).with_header("Location", "/${s.code}"))
+        SHARED => reply(http.Response.html(200, share_page(s, detect(req.header("User-Agent") ?? "") ?? .Other)))
+        _ => download(c, meta, req, s, Door { home: "/${s.code}", files: "/${s.code}" })
+    }
+}
+
+/// Set for the copy of this program that serves outside.
+const OUTSIDE: str = "BLOOD_DROP_OUTSIDE"
+
+/// What the copy of this program for outside does, until it is told to stop.
+fn serve_outside(c: Config) needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError, http.WorkerLimitExceeded } {
+    provide { Benches.Two, Downloads.Live, Guesses.Live } {
+        provide { WorkerHandler.Outside(c.clone()), http.SseHub.None } {
+            let pool = http.WorkerPool.new(http.WorkerConfig { workers: 4 })?
+            defer pool.release()
+            let stop = std.sys.Signals.open([.Int, .Term])?
+            defer std.sys.SignalWatcher.close(move stop) ?? ()
+            let (srv, handle) = http.BoundServer.bind(http.ServerConfig {
+                addr: http.LOOPBACK, port: c.share_port, config: http.Config { max_body: 0, idle_ms: 600_000, write_ms: 600_000 }
+            })?
+            defer handle.release()
+            scope {
+                let workers = fork { pool.run() }
+                provide { http.WorkerLane.FromPool(pool), Exchange.Outside(c.clone()), http.PipeLane.None, http.Ticker.None } { srv.run_on_signals(stop) ?? () }
+                pool.close()
+                workers.join_ok()
+            }
+        }
+    }
+}
+
+/// The two programs that run while something is shared.
+@derive(Eq, Show, Copy)
+enum Program { Server, Tunnel }
+
+fn pid_path(c: Config, p: Program) -> str { "${c.data_dir}/${if p == .Server { "outside" } else { "tunnel" }}.pid" }
+
+/// Keeps `p` running for as long as something is shared, and stops it after. Ends soon after `ending`.
+fn keep(c: Config, ending: std.sync.Atomic<bool>, p: Program) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    let over: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
+    scope {
+        let watch = fork {
+            while !over.load(.Acquire) {
+                let last = ending.load(.Acquire)
+                if last || shares(c).is_empty() { stop_program(c, p) }
+                std.sys.Clock.sleep(std.time.millis(if last { 100 } else { 1_000 }))
+            }
+        }
+        while !ending.load(.Acquire) {
+            // It ends when it is stopped or fails. A tunnel opened again has another address.
+            if !shares(c).is_empty() {
+                let ran: Option<std.sys.Output> = try std.sys.Process.run_status(command_of(c, p, std.sys.Process.self_path() ?? ""))
+                if ran is .None { std.sys.Stdio.eprintln("Sharing outside: a program can't be started.") }
+            }
+            std.sys.Clock.sleep(std.time.millis(1_000))
+        }
+        over.store(true, .Release)
+        watch.join_ok()
+    }
+}
+
+fn stop_program(c: Config, p: Program) needs { std.sys.Fs, std.sys.Process } {
+    let pid = std.num.parse_u64((std.sys.Fs.read_text(pid_path(c, p)) ?? "").trim()) ?? return
+    std.sys.Fs.remove(pid_path(c, p)) ?? ()
+    std.sys.Process.kill(pid, 15) ?? ()
+}
+
+/// Process ids from before a restart mean nothing now.
+fn forget_programs(c: Config) needs { std.sys.Fs } {
+    for p in [Program.Server, .Tunnel] { std.sys.Fs.remove(pid_path(c, p)) ?? () }
+}
+
+/// A shell that writes down its process id and then becomes the program, which keeps it. The server
+/// is this program, `itself`, without the key it has no use for.
+fn command_of(c: Config, p: Program, itself: str) -> std.sys.Command {
+    let cmd = std.sys.command("sh")
+    let words: Vec<str> = match p {
+        .Server => ["echo $$$$ > \"$$0\" && export $OUTSIDE=1 BINDERY_API_KEY= && exec \"$$@\"", pid_path(c, p), itself.clone()]
+        .Tunnel => [
+            "echo $$$$ > \"$$0\" && exec \"$$@\"", pid_path(c, p), c.cloudflared.clone(), "tunnel", "--no-autoupdate"
+            "--url", "http://127.0.0.1:${c.share_port}", "--metrics", "127.0.0.1:${c.share_port + 1}"
+        ]
+    }
+    std.sys.arg(mut cmd, "-c")
+    for w in words { std.sys.arg(mut cmd, w) }
+    // With a home of its own it doesn't read the settings of a tunnel somebody made for something else.
+    if p == .Tunnel { cmd.env = .Some(["PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", "HOME=${c.data_dir}"]) }
+    cmd.stdout = .Null
+    cmd.stderr = .Null
+    cmd
+}
+
+@derive(std.Json)
+struct QuickTunnel { hostname: str = "" }
+
+/// The tunnel's public address once it is connected, or an empty one.
+fn tunnel_address(c: Config) -> str needs { http.Client } {
+    let at = Bindery { url: "http://127.0.0.1:${c.share_port + 1}", key: "" }
+    let ready: Option<Vec<u8>> = try at.read("${at.url}/ready", 65_536)
+    if ready is .None { return "" }
+    let told = at.json<QuickTunnel>("/quicktunnel") ?? QuickTunnel {}
+    if told.hostname.is_empty() { "" } else { "https://${told.hostname}" }
+}

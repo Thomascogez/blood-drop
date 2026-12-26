@@ -24,6 +24,24 @@ fn page(first: u64, count: u64, next: Option<u64>) -> str {
     std.json.encode<shared.BookPage>(shared.BookPage { items, total: 120, next_offset: next })
 }
 
+/// One sending as the server tells of it.
+fn sent(id: str, books: [u64], code: str) -> shared.SessionSummary {
+    shared.SessionSummary { id: id.clone(), ago: "Just now", title: "Book ${if books.is_empty() { 0 } else { books[0] }}", files: books.len(), books: books.to_vec(), code: code.clone() }
+}
+
+fn told(x: shared.SessionSummary) -> str { std.json.encode<shared.SessionSummary>(x) }
+
+fn shares(address: str, items: [shared.SessionSummary]) -> str {
+    std.json.encode<shared.Shares>(shared.Shares { address: address.clone(), items: items.to_vec() })
+}
+
+/// A page that shows what is shared outside.
+fn outside() -> State {
+    let s = opened()
+    let _ = tell(mut s, .Side(true))
+    s
+}
+
 /// A page that is open, with books 1 to 50 of 120 and no session.
 fn opened() -> State {
     let s = State {}
@@ -31,8 +49,10 @@ fn opened() -> State {
     for c in taken(mut s) {
         if c.path == "/new/api/status" { answer(mut s, c, 200, r#"{"bindery":"ok","reader_url":"http://umbrel.local:3002","max_books":20}"#) }
         else if c.path == "/new/api/sessions" { answer(mut s, c, 200, "[]") }
+        else if c.path == "/new/api/shares" { answer(mut s, c, 200, r#"{"address":"","items":[]}"#) }
         else { answer(mut s, c, 200, page(1, 50, .Some(50))) }
     }
+    let _ = taken(mut s)
     s
 }
 
@@ -40,7 +60,7 @@ test "opening asks for the status, the sessions and the books" {
     let s = State {}
     assert s.calls.is_empty()
     let _ = tell(mut s, .Replied(shared.Reply { id: 0, status: 0, body: "" }))
-    assert taken(mut s).map({ c => "${c.method} ${c.path}" }) == ["GET /new/api/status", "GET /new/api/sessions", "GET /new/api/books?offset=0&q="]
+    assert taken(mut s).map({ c => "${c.method} ${c.path}" }) == ["GET /new/api/status", "GET /new/api/sessions", "GET /new/api/shares", "GET /new/api/books?offset=0&q="]
     let s = opened()
     assert s.books.len() == 50 && s.total == 120 && s.reader_url == "http://umbrel.local:3002"
 }
@@ -77,76 +97,113 @@ test "more books follow the ones shown, one page at a time" {
 }
 
 test "a new search starts at the top and keeps what is picked" {
-    let s = opened()
+    let s = outside()
     let list = s.list
     let _ = tell(mut s, .Window(30))
-    let _ = tell(mut s, .Toggle(3))
-    let _ = tell(mut s, .Toggle(4))
+    for id in [3u64, 4] { let _ = tell(mut s, .Press(id)) }
     for m in tell(mut s, .Query("x")) { let _ = tell(mut s, m.clone()) }
     answer(mut s, taken(mut s)[0], 200, page(80, 1, .None))
-    assert s.first == 0 && s.list != list
-    assert s.count() == 2 && s.label() == "Drop 2 books"
-    let _ = tell(mut s, .Toggle(3))
-    assert s.label() == "Drop 1 book"
-    let _ = tell(mut s, .Toggle(4))
-    assert s.label() == "Pick a book"
+    assert s.first == 0 && s.list != list && s.count() == 2
+    let _ = tell(mut s, .Press(3))
+    assert s.count() == 1 && s.has(4)
 }
 
-test "a session holds no more than its limit" {
+test "one press sends a book to the reader" {
     let s = opened()
-    for i in 1..21u64 { let _ = tell(mut s, .Toggle(i)) }
+    let _ = tell(mut s, .Press(3))
+    let _ = tell(mut s, .Press(3))
+    let _ = tell(mut s, .Press(4))
+    let calls = taken(mut s)
+    assert calls.len() == 2 && calls[0].method == "POST" && calls[0].path == "/new/api/sessions"
+    assert calls[0].body == "{\"book_ids\":[3],\"upload_ids\":[],\"outside\":false}"
+    assert s.is_sending(3) && s.is_sending(4) && !s.on_reader(3)
+    answer(mut s, calls[0], 201, told(sent("s1", [3], "")))
+    assert !s.is_sending(3) && s.on_reader(3) && s.is_sending(4) && s.spoken == "Book 3 is on your reader's page"
+    answer(mut s, calls[1], 409, problem("Book 4: Bindery no longer has its file."))
+    assert !s.is_sending(4) && !s.on_reader(4) && s.notice == "Book 4: Bindery no longer has its file."
+    // It is there already; the other can be tried again.
+    let _ = tell(mut s, .Press(3))
+    assert taken(mut s).is_empty()
+    let _ = tell(mut s, .Press(4))
+    assert taken(mut s).len() == 1 && s.notice.is_empty()
+}
+
+test "a book is taken off the reader with one press" {
+    let s = opened()
+    s.sessions = [sent("s1", [3], ""), sent("s2", [4], "")]
+    let _ = tell(mut s, .TakeOff("s1"))
+    let call = taken(mut s)[0]
+    assert call.method == "DELETE" && call.path == "/new/api/sessions/s1" && s.on_reader(3)
+    answer(mut s, call, 204, "")
+    assert !s.on_reader(3) && s.on_reader(4)
+    let _ = tell(mut s, .TakeOff("s2"))
+    answer(mut s, taken(mut s)[0], 0, "")
+    assert s.on_reader(4) && s.notice == "Blood Drop can't be reached."
+}
+
+test "the address is one that e-readers know" {
+    let s = opened()
+    let _ = tell(mut s, .Retry)
+    answer(mut s, taken(mut s)[0], 200, r#"{"bindery":"ok","reader_url":"http://umbrel.local:3002","max_books":20}"#)
+    let find = taken(mut s)[0]
+    assert find.method == "FIND" && find.body == "http://umbrel.local:3002"
+    answer(mut s, find, 200, "")
+    assert s.reader_url == "http://umbrel.local:3002"
+    answer(mut s, find, 200, "ignored")
+    let _ = tell(mut s, .Retry)
+    answer(mut s, taken(mut s)[0], 200, r#"{"bindery":"ok","reader_url":"http://umbrel.local:3002","max_books":20}"#)
+    answer(mut s, taken(mut s)[0], 200, "http://umbrel.lan:3002")
+    assert s.reader_url == "http://umbrel.lan:3002"
+}
+
+test "a link holds no more than its limit" {
+    let s = outside()
+    for i in 1..21u64 { let _ = tell(mut s, .Press(i)) }
     assert s.count() == 20 && s.notice.is_empty()
-    let _ = tell(mut s, .Toggle(21))
-    assert s.count() == 20 && s.notice == "A session holds up to 20 books."
+    let _ = tell(mut s, .Press(21))
+    assert s.count() == 20 && s.notice == "You can share up to 20 books at once."
     let _ = tell(mut s, .PickFile)
     assert taken(mut s).is_empty()
-    let _ = tell(mut s, .Toggle(1))
+    let _ = tell(mut s, .Press(1))
     assert s.count() == 19 && s.notice.is_empty()
 }
 
-test "dropping sends the books once" {
-    let s = opened()
+test "a link is made once, and shown when the way in is open" {
+    let s = outside()
     let _ = tell(mut s, .Create)
     assert taken(mut s).is_empty()
-    let _ = tell(mut s, .Toggle(3))
+    for id in [3u64, 4] { let _ = tell(mut s, .Press(id)) }
+    assert taken(mut s).is_empty()
     let _ = tell(mut s, .Create)
     let _ = tell(mut s, .Create)
     let calls = taken(mut s)
-    assert calls.len() == 1 && calls[0].method == "POST" && calls[0].path == "/new/api/sessions"
-    assert calls[0].body == "{\"book_ids\":[3],\"upload_ids\":[]}"
-    assert !s.ready() && s.label() == "Dropping"
-    answer(mut s, calls[0], 201, r#"{"id":"s1","ago":"Just now","books":1}"#)
-    assert s.count() == 0 && s.sessions.len() == 1 && s.sessions[0].id == "s1"
-    assert s.spoken == "Ready. On your reader, open http://umbrel.local:3002"
+    assert calls.len() == 1 && calls[0].body == "{\"book_ids\":[3,4],\"upload_ids\":[],\"outside\":true}" && !s.ready()
+    // From here on the page asks for the address, one question at a time.
+    let later = tell(mut s, .Replied(shared.Reply { id: calls[0].id, status: 201, body: told(sent("s1", [3, 4], "K7P4QX")) }))
+    assert later == [Msg.AskShares] && s.count() == 0 && s.shares.len() == 1 && s.sessions.is_empty() && !s.on_reader(3)
+    assert tell(mut s, .Side(true)).is_empty()
+    assert tell(mut s, .AskShares) == [Msg.AskShares]
+    answer(mut s, taken(mut s)[0], 200, shares("", [sent("s1", [3, 4], "K7P4QX")]))
+    assert s.address.is_empty() && s.tries == 1
+    let _ = tell(mut s, .AskShares)
+    answer(mut s, taken(mut s)[0], 200, shares("https://a.trycloudflare.com", [sent("s1", [3, 4], "K7P4QX")]))
+    assert s.link(s.shares[0]) == "https://a.trycloudflare.com/K7P4QX" && s.tries == 0
+    let _ = tell(mut s, .Copy(s.link(s.shares[0])))
+    let copy = taken(mut s)[0]
+    assert copy.method == "COPY" && copy.body == "https://a.trycloudflare.com/K7P4QX"
+    answer(mut s, copy, 200, "")
+    assert s.notice == "Link copied."
 }
 
-test "a failed drop keeps the books and says why" {
-    let s = opened()
-    let _ = tell(mut s, .Toggle(3))
+test "a link that can't be made keeps the books and says why" {
+    let s = outside()
+    let _ = tell(mut s, .Press(3))
     let _ = tell(mut s, .Create)
     answer(mut s, taken(mut s)[0], 409, problem("Book 3: Bindery no longer has its file."))
-    assert s.count() == 1 && s.ready() && s.sessions.is_empty()
+    assert s.count() == 1 && s.ready() && s.shares.is_empty()
     assert s.notice == "Book 3: Bindery no longer has its file."
-    let _ = tell(mut s, .Toggle(4))
+    let _ = tell(mut s, .Press(4))
     assert s.notice.is_empty()
-}
-
-test "the headline follows what happens to the books" {
-    let s = opened()
-    assert s.headline() == "pick a book"
-    let _ = tell(mut s, .Toggle(3))
-    assert s.headline() == "1 book"
-    let _ = tell(mut s, .Toggle(4))
-    assert s.headline() == "2 books"
-    let _ = tell(mut s, .Create)
-    assert s.headline() == "dropping"
-    answer(mut s, taken(mut s)[0], 500, problem("No."))
-    assert s.headline() == "2 books" && s.notice == "No."
-    let _ = tell(mut s, .Create)
-    answer(mut s, taken(mut s)[0], 201, r#"{"id":"s1","ago":"Just now","books":2}"#)
-    assert s.headline() == "ready"
-    let _ = tell(mut s, .Toggle(3))
-    assert s.headline() == "1 book"
 }
 
 test "without a key the page asks for one" {
@@ -168,20 +225,20 @@ test "without a key the page asks for one" {
     let _ = tell(mut s, .SaveKey)
     answer(mut s, taken(mut s)[0], 204, "")
     assert !s.needs_key() && s.key.is_empty() && s.notice.is_empty()
-    assert taken(mut s).map({ c => c.path.clone() }) == ["/new/api/status", "/new/api/sessions", "/new/api/books?offset=0&q="]
+    assert taken(mut s).map({ c => c.path.clone() }) == ["/new/api/status", "/new/api/sessions", "/new/api/shares", "/new/api/books?offset=0&q="]
 }
 
 test "when the books can't be had, the page says so and can try again" {
     let s = opened()
     let _ = tell(mut s, .Retry)
     let calls = taken(mut s)
-    answer(mut s, calls[1], 200, r#"[{"id":"s1","ago":"1 hour ago","books":2}]"#)
-    answer(mut s, calls[2], 502, problem("Can't reach Bindery at http://b"))
+    answer(mut s, calls[1], 200, r#"[{"id":"s1","ago":"1 hour ago","title":"A","files":1,"books":[2],"code":""}]"#)
+    answer(mut s, calls[3], 502, problem("Can't reach Bindery at http://b"))
     assert s.trouble == "Can't reach Bindery at http://b" && s.sessions.len() == 1
     let _ = tell(mut s, .More)
     assert taken(mut s).is_empty()
     let _ = tell(mut s, .Retry)
-    answer(mut s, taken(mut s)[2], 200, page(1, 2, .None))
+    answer(mut s, taken(mut s)[3], 200, page(1, 2, .None))
     assert s.trouble.is_empty() && s.books.len() == 2
 }
 
@@ -193,55 +250,57 @@ test "answers that aren't the server's own are explained" {
     ] {
         let s = opened()
         let _ = tell(mut s, .Retry)
-        answer(mut s, taken(mut s)[2], status, body)
+        answer(mut s, taken(mut s)[3], status, body)
         assert s.trouble == told
     }
 }
 
-test "a file added by hand goes with the books" {
+test "a file added by hand is sent, or picked for a link" {
     let s = opened()
     let _ = tell(mut s, .PickFile)
     let _ = tell(mut s, .PickFile)
     let calls = taken(mut s)
     assert calls.len() == 1 && calls[0].method == "PICK_FILE" && calls[0].path == "/new/api/uploads"
     answer(mut s, calls[0], 201, r#"{"id":"u1","name":"a.epub"}"#)
-    assert s.count() == 1 && s.label() == "Drop 1 book"
+    let call = taken(mut s)[0]
+    assert call.path == "/new/api/sessions" && call.body == "{\"book_ids\":[],\"upload_ids\":[\"u1\"],\"outside\":false}"
+    answer(mut s, call, 201, told(sent("s1", [], "")))
+    assert s.sessions.len() == 1
+    let s = outside()
+    let _ = tell(mut s, .PickFile)
+    answer(mut s, taken(mut s)[0], 201, r#"{"id":"u1","name":"a.epub"}"#)
+    assert taken(mut s).is_empty() && s.count() == 1
     for (status, body, told) in [(204u64, "", ""), (413u64, "Too large", "This file is too large."), (415u64, problem("No."), "No.")] {
         let _ = tell(mut s, .PickFile)
         answer(mut s, taken(mut s)[0], status, body)
         assert s.count() == 1 && s.notice == told
     }
     let _ = tell(mut s, .Create)
-    assert taken(mut s)[0].body == "{\"book_ids\":[],\"upload_ids\":[\"u1\"]}"
-    let s = opened()
-    let _ = tell(mut s, .PickFile)
-    answer(mut s, taken(mut s)[0], 201, r#"{"id":"u1","name":"a.epub"}"#)
+    assert taken(mut s)[0].body == "{\"book_ids\":[],\"upload_ids\":[\"u1\"],\"outside\":true}"
     let _ = tell(mut s, .DropUpload("u1"))
     assert s.count() == 0
 }
 
-test "deleting takes the session away once the server has" {
-    let s = opened()
-    let _ = tell(mut s, .Retry)
-    answer(mut s, taken(mut s)[1], 200, r#"[{"id":"s1","ago":"1 hour ago","books":2},{"id":"s2","ago":"1 hour ago","books":1}]"#)
+test "stopping a link asks first" {
+    let s = outside()
+    s.shares = [sent("s1", [3], "AAAAAA"), sent("s2", [4], "BBBBBB")]
+    s.address = "https://a.trycloudflare.com"
+    s.asking = true
     // The first press only asks, and is forgotten after a while.
-    assert tell(mut s, .Delete("s1")) == [Msg.Spare("s1")]
+    assert tell(mut s, .Stop("s1")) == [Msg.Spare("s1")]
     assert taken(mut s).is_empty() && s.doomed == "s1"
     let _ = tell(mut s, .Spare("s1"))
     assert s.doomed.is_empty()
-    let _ = tell(mut s, .Delete("s2"))
-    let _ = tell(mut s, .Delete("s1"))
+    let _ = tell(mut s, .Stop("s2"))
+    let _ = tell(mut s, .Stop("s1"))
     assert taken(mut s).is_empty()
-    let _ = tell(mut s, .Delete("s1"))
+    let _ = tell(mut s, .Stop("s1"))
     let call = taken(mut s)[0]
-    assert call.method == "DELETE" && call.path == "/new/api/sessions/s1" && s.sessions.len() == 2
+    assert call.method == "DELETE" && call.path == "/new/api/sessions/s1"
     answer(mut s, call, 204, "")
-    assert s.sessions.len() == 1 && s.sessions[0].id == "s2"
-    for _ in 0..2u64 { let _ = tell(mut s, .Delete("s2")) }
-    answer(mut s, taken(mut s)[0], 0, "")
-    assert s.sessions.len() == 1 && s.notice == "Blood Drop can't be reached."
-    s.outcome = .Ready
-    for _ in 0..2u64 { let _ = tell(mut s, .Delete("s2")) }
+    assert s.shares.len() == 1 && s.shares[0].id == "s2" && !s.address.is_empty()
+    for _ in 0..2u64 { let _ = tell(mut s, .Stop("s2")) }
     answer(mut s, taken(mut s)[0], 204, "")
-    assert s.sessions.is_empty() && s.headline() == "pick a book"
+    // The next one gets another address, so this one must not be shown for it.
+    assert s.shares.is_empty() && s.address.is_empty()
 }

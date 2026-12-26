@@ -24,48 +24,64 @@ fn books_id(s: State) -> ui.Id { list_id(s).child("books") }
 /// Book `n` of the `cols` wide grid.
 fn book_id(s: State, n: u64, cols: u64) -> ui.Id { books_id(s).child("r${(n - 1) / cols}").child("book$n") }
 
-/// Something in the panel: beside the books when `wide`, under them otherwise.
-fn in_panel(wide: bool, name: str) -> ui.Id {
-    let tray = root_id().child("tray")
-    if wide { tray.child(name) } else if name == "reader" { tray.child("line").child(name) } else { tray.child("line").child("side").child(name) }
-}
+fn tray_id() -> ui.Id { root_id().child("tray") }
 
-fn page_id() -> ui.Id { in_panel(false, "reader").child("screen").child("page") }
+/// The page on the paper: beside the books when `wide`, under them otherwise.
+fn paper_id(wide: bool, name: str) -> ui.Id { (if wide { tray_id() } else { tray_id().child("hold") }).child("paper").child("screen").child(name) }
 
-test "a book is one switch named by its title and author, and lands in the reader" {
+test "a book is sent by pressing it, and then says so" {
     let s = opened()
     let look = phone(s)
-    assert words(look).contains("Book 2, A") && look.win.rect_of(page_id().child("in2")) is .None
+    assert words(look).contains("Send Book 2, A") && words(look).contains("http://umbrel.local:3002") && words(look).contains("open this on your reader")
     look.win.input_with(mut s, .Activate { id: book_id(s, 2, 3).child("pick") }, draw, on)
-    assert s.has(2)
+    assert s.is_sending(2) && words(phone(s)).contains("Sending Book 2, A")
+    s.sending = []
+    s.sessions = [sent("s1", [2], "")]
     let after = phone(s)
-    assert words(after).contains("1 book") && words(after).contains("Drop 1 book")
-    assert place(after, page_id().child("in2")).h > 40.0
+    assert words(after).contains("On your reader: Book 2, A") && words(after).contains("Take Book 2 off your reader")
+    let cross = paper_id(false, "page").child("s1").child("side").child("out")
+    assert place(after, cross).w == 44.0 && place(after, cross).h >= 44.0
+    after.win.input_with(mut s, .Activate { id: cross }, draw, on)
+    assert s.calls.len() > 0 && s.calls[s.calls.len() - 1].path == "/new/api/sessions/s1"
 }
 
-test "a book is taken out from the reader too" {
+test "the other tab picks books for a link" {
     let s = opened()
-    for id in [2u64, 4] { let _ = tell(mut s, .Toggle(id)) }
     let look = phone(s)
-    // The newest is on top, where a phone shows it.
-    assert place(look, page_id().child("in4")).y < place(look, page_id().child("in2")).y
-    look.win.input_with(mut s, .Activate { id: page_id().child("in4").child("out") }, draw, on)
-    assert !s.has(4) && s.has(2)
+    look.win.input_with(mut s, .Activate { id: tray_id().child("tabs").child("away").child("hit") }, draw, on)
+    let look = phone(s)
+    assert s.outside && words(look).contains("Add Book 2, A") && !words(look).contains("Send Book 2, A") && !words(look).contains("umbrel.local")
+    assert look.win.rect_of(tray_id().child("hold").child("go")) is .None
+    look.win.input_with(mut s, .Activate { id: book_id(s, 2, 3).child("pick") }, draw, on)
+    let _ = tell(mut s, .Press(4))
     s.uploads = [shared.Upload { id: "u1", name: "a.epub" }]
     let look = phone(s)
-    assert words(look).contains("Take out a.epub")
-    look.win.input_with(mut s, .Activate { id: page_id().child("file-u1").child("out") }, draw, on)
-    assert s.uploads.is_empty()
+    assert words(look).contains("Leave out Book 2, A") && words(look).contains("Take out a.epub")
+    // The newest is on top, where a phone shows it.
+    let page = paper_id(false, "links")
+    assert place(look, page.child("in4")).y < place(look, page.child("in2")).y
+    look.win.input_with(mut s, .Activate { id: page.child("in4").child("side").child("out") }, draw, on)
+    assert !s.has(4) && s.has(2)
+    let go = tray_id().child("hold").child("go").child("hit")
+    let look = phone(s)
+    look.win.input_with(mut s, .Activate { id: go }, draw, on)
+    assert s.creating
 }
 
-test "a picked book leaves its place empty" {
-    let s = opened()
-    let art = book_id(s, 2, 3).child("sheet").child("cover").child("art")
-    assert phone(s).win.rect_of(art) != .None
-    let _ = tell(mut s, .Toggle(2))
+test "a link is shown to copy, type and scan once the way in is open" {
+    let s = outside()
+    s.shares = [sent("s1", [2, 3], "K7P4QX")]
     let look = phone(s)
-    assert look.win.rect_of(art) is .None
-    assert look.win.rect_of(book_id(s, 2, 3).child("sheet").child("cover").child("slot")) != .None
+    assert words(look).contains("Opening a way in") && words(look).contains("Book 2 and 1 more") && !words(look).contains("K7P4QX")
+    s.tries = 26
+    assert words(phone(s)).contains("takes too long")
+    s.address = "https://four-random-words-here.trycloudflare.com"
+    let look = phone(s)
+    for part in ["four-random-words-here", ".trycloudflare.com", "K7P4QX", "copy link"] { assert words(look).contains(part) }
+    let share = paper_id(false, "links").child("share-s1")
+    assert place(look, share.child("qr")).w >= 148.0
+    look.win.input_with(mut s, .Activate { id: share.child("copy").child("hit") }, draw, on)
+    assert s.calls[s.calls.len() - 1].body == "https://four-random-words-here.trycloudflare.com/K7P4QX"
 }
 
 test "covers fill the width on every screen" {
@@ -139,31 +155,14 @@ test "a long title takes two lines, then is shortened" {
 test "without a key the form takes the books' place" {
     let s = opened()
     s.bindery = "no_key"
-    s.sessions = [shared.SessionSummary { id: "s1", ago: "Just now", books: 2 }]
+    s.sessions = [sent("s1", [2], "")]
     for look in [phone(s), desk(s)] {
         let all = words(look)
         assert all.contains("Settings >") && all.contains("find it.") && all.contains("save key")
-        assert all.contains("Delete 2 books, Just now") && !all.contains("Book 2")
+        assert all.contains("Take Book 2 off") && !all.contains("Send Book")
     }
     s.bindery = "bad_key"
     assert words(phone(s)).contains("Bindery refused the")
-}
-
-test "a session shows where to open it and can be deleted" {
-    let s = opened()
-    assert !words(phone(s)).contains("http://umbrel.local:3002")
-    s.sessions = [shared.SessionSummary { id: "s1", ago: "1 hour ago", books: 2 }]
-    let look = phone(s)
-    assert words(look).contains("umbrel.local:3002") && words(look).contains("2 books") && words(look).contains("1 hour ago")
-    let cross = page_id().child("s1").child("side").child("delete")
-    // Only the cross deletes, and only when pressed twice.
-    assert place(look, cross).w == 44.0 && place(look, cross).h >= 44.0
-    look.win.input_with(mut s, .Activate { id: cross }, draw, on)
-    assert s.calls.is_empty()
-    let asked = phone(s)
-    assert words(asked).contains("Really delete 2 books, 1 hour ago")
-    asked.win.input_with(mut s, .Activate { id: cross }, draw, on)
-    assert s.calls[0].method == "DELETE" && s.calls[0].path == "/new/api/sessions/s1"
 }
 
 test "each empty list has its own words" {
@@ -182,73 +181,46 @@ test "each empty list has its own words" {
     assert all.contains("Can't reach Bindery at http://b") && all.contains("try again") && !all.contains("No book")
 }
 
-test "the button fits every screen, with a notice, books in and an open session" {
-    let s = opened()
-    for id in 1..6u64 { let _ = tell(mut s, .Toggle(id)) }
-    s.notice = "Ready. On your reader, open http://umbrel.local:3002"
-    s.sessions = [shared.SessionSummary { id: "s1", ago: "1 hour ago", books: 2 }]
-    for (w, h) in [(320.0f32, 568.0f32), (390.0, 844.0), (768.0, 1024.0), (844.0, 390.0), (1024.0, 600.0), (1280.0, 800.0), (1920.0, 1080.0)] {
-        let look = seen(s, w, h)
-        let go = place(look, in_panel(plan(w, h).wide, "go"))
-        assert go.x > 0.0 && go.y + go.h <= h && go.x + go.w <= w && go.h >= 44.0
-        let page = place(look, in_panel(plan(w, h).wide, "reader").child("screen").child("page"))
-        assert page.h >= 80.0 && page.w >= 120.0
-        let head = place(look, in_panel(plan(w, h).wide, "headline"))
-        assert head.w > 0.0 && head.y + head.h <= go.y
-        assert place(look, list_id(s)).h > plan(w, h).art
-        assert words(look).contains("add a file")
-    }
+test "the panel fits every screen, on both tabs, empty or full" {
+    for full in [false, true] { for side in [false, true] {
+        let s = opened()
+        let _ = tell(mut s, .Side(side))
+        if full {
+            for id in 1..6u64 { let _ = tell(mut s, .Press(id)) }
+            s.sessions = [sent("s1", [9], "")]
+            s.shares = [sent("s2", [8], "AAAAAA")]
+            s.notice = "Book 3: Bindery no longer has its file."
+        }
+        for (w, h) in [(320.0f32, 568.0f32), (390.0, 844.0), (768.0, 1024.0), (844.0, 390.0), (1024.0, 600.0), (1280.0, 800.0), (1920.0, 1080.0)] {
+            let p = plan(w, h)
+            let look = seen(s, w, h)
+            let tabs = place(look, tray_id().child("tabs"))
+            assert tabs.x > 0.0 && tabs.x + tabs.w <= w && tabs.h == TABS
+            let page = place(look, paper_id(p.wide, if side { "links" } else { "page" }))
+            assert page.w >= 190.0 && page.h >= 70.0 && page.y >= tabs.y + tabs.h && page.y + page.h <= h + 1.0
+            if side && (full || p.wide) {
+                let go = place(look, (if p.wide { tray_id() } else { tray_id().child("hold") }).child("go"))
+                assert go.h >= 44.0 && go.y >= page.y + page.h && go.y + go.h <= h
+            }
+            assert place(look, list_id(s)).h > SEND + 60.0
+            assert words(look).contains("add a file")
+        }
+    } }
 }
 
-test "a picked cover flies over the page to its place in the reader" {
-    let s = opened()
-    assert tell(mut s, .Toggle(4)) == [Msg.Landed(4)]
-    for (w, h) in [(320.0f32, 568.0f32), (390.0, 844.0), (844.0, 390.0), (1280.0, 800.0)] {
-        s.landing = .Some(4)
-        let page = in_panel(plan(w, h).wide, "reader").child("screen").child("page")
-        let thumb = page.child("in4").child("sheet").child("face").child("cover").child("art")
-        let flying = seen(s, w, h)
-        assert flying.win.rect_of(thumb) is .None
-        let over = place(flying, ui.key("all").child("air").child("art"))
-        let _ = tell(mut s, .Landed(4))
-        let landed = seen(s, w, h)
-        assert landed.win.rect_of(ui.key("all").child("air")) is .None
-        let there = place(landed, thumb)
-        assert there.w > 20.0 && there.w == over.w && (there.x - over.x).abs() < 0.6
-        assert (there.y - over.y).abs() < 0.6
-    }
-    // Taking it out sends nothing flying.
-    assert tell(mut s, .Toggle(4)).is_empty() && s.landing is .None
-}
-
-test "covers fly only between the list they were picked from and the reader" {
-    let s = opened()
-    let before = phone(s).win.slab.v.decl.shares.map({ x => x.tag })
-    assert before.len() > 5
-    s.list += 1
-    for t in phone(s).win.slab.v.decl.shares.map({ x => x.tag }) { assert !before.contains(t) }
-}
-
-test "a refused key is explained at its field, and an address is written once" {
+test "a refused key is explained at its field" {
     let s = opened()
     s.bindery = "no_key"
     s.notice = "Bindery refused this key"
     let look = phone(s)
     assert look.win.rect_of(list_id(s).child("key").child("notice")) != .None
-    assert look.win.rect_of(ui.key("all").child("root").child("tray").child("said")) is .None
-    let s = opened()
-    let _ = tell(mut s, .Toggle(3))
-    let _ = tell(mut s, .Create)
-    answer(mut s, taken(mut s)[0], 201, r#"{"id":"s1","ago":"Just now","books":1}"#)
-    assert s.notice.is_empty() && s.spoken == "Ready. On your reader, open http://umbrel.local:3002"
-    let _ = tell(mut s, .Toggle(3))
-    assert s.spoken.is_empty()
+    assert look.win.rect_of(tray_id().child("notice")) is .None
 }
 
-test "two volumes of a series can be told apart in a phone's reader" {
+test "two volumes of a series can be told apart on the reader" {
     let s = opened()
-    s.books[1].title = "Le Comte de Monte-Cristo, tome 1"
-    let _ = tell(mut s, .Toggle(2))
-    let line = page_id().child("in2").child("sheet").child("face").child("words")
+    s.sessions = [sent("s1", [2], "")]
+    s.sessions[0].title = "Le Comte de Monte-Cristo, l'intégrale illustrée, tome 1"
+    let line = paper_id(false, "page").child("s1").child("sheet").child("face").child("words")
     assert phone(s).win.rect_of(line.child("title1")) != .None
 }

@@ -1,22 +1,21 @@
-/// How the library page looks: covers printed in newspaper dots on black, and the reader they land in.
+/// How the library page looks: covers with a Send button on black, and beside or under them the
+/// reader with what was sent to it, or what is shared outside.
 namespace web
 
 const SANS: u8 = 0
 const MEDIUM: u8 = 1
 const MONO: u8 = 4
 
-/// Pictures `web/js/print.js` draws by itself, by number. A cover's number is its book's, and with
-/// `PLAIN` added it shows in its own colours instead of dots.
-const PLAIN: u32 = 0x8000_0000
-/// Added to a cover that passes over the texts.
-const FLYING: u32 = 0x4000_0000
-const KEY: u32 = 0xFFFF_FF01
+/// Pictures `web/js/print.js` draws by itself, by number. A cover's number is its book's.
 const BODY: u32 = 0xFFFF_FF02
 const BODY_CUT: u32 = 0xFFFF_FF03
-const DROP: u32 = 0xFFFF_FF04
 const DROP_ON_PAPER: u32 = 0xFFFF_FF05
 const SHADE_LIGHT: u32 = 0xFFFF_FF06
 const SHADE_DARK: u32 = 0xFFFF_FF07
+
+/// The height of the button under a cover.
+const SEND: f32 = 38.0
+const TABS: f32 = 44.0
 
 /// Rows drawn beyond each edge of the list.
 const SPARE: u64 = 2
@@ -75,7 +74,7 @@ fn plan(w: f32, h: f32) -> Plan {
     let cols = if fits < 2 { 2u64 } else { fits }
     let cell = (room - gap * (cols - 1).to_f32()) / cols.to_f32()
     let art = (cell * 1.5).round()
-    Plan { w, h, wide, low: h < 560.0, side, margin, room, cols, cell, between: gap, art, row: art + 84.0 }
+    Plan { w, h, wide, low: h < 560.0, side, margin, room, cols, cell, between: gap, art, row: art + SEND + 84.0 }
 }
 
 /// One line of text as wide as its place: Blood measures text a little narrower than browsers do.
@@ -126,6 +125,18 @@ fn block(mut v: ui.View<Msg>, key: str, label: str, w: ui.Sizing, h: f32, msg: M
         font: ui.Font.aligned(14.0, MONO, .Center)
     })
     v.button_box(key, label, w, .Fixed { pt: h }, st, msg.clone())
+}
+
+/// The same button on the reader's paper.
+fn paper_block(mut v: ui.View<Msg>, key: str, label: str, spoken: str, h: f32, msg: Msg) {
+    v.stack(key, ui.Box { h: .Fixed { pt: h } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(none()), hover_bg: .Some(hue(0xd8d3c5)), pressed_bg: .Some(hue(0xc8c2b2)), border_w: 1.0, border: .Some(ink()), color: .Some(none()) })
+        v.button_box("hit", spoken, .Fill, .Fill, st, msg.clone())
+        v.col("face", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+            v.decorative()
+            write(mut v, "word", label, 20.0, ui.Font.aligned(14.0, MONO, .Center), ink())
+        }
+    }
 }
 
 fn add_file(s: State, mut v: ui.View<Msg>, w: ui.Sizing, h: f32) {
@@ -184,45 +195,43 @@ fn typed_cover(mut v: ui.View<Msg>, b: shared.Book, w: f32, h: f32) {
     }
 }
 
-/// A book's cover. Its picture grows out of wherever it was drawn before: the list, or the reader.
-/// `list` keeps the results of one search from flying to where the next one has them.
-fn cover(mut v: ui.View<Msg>, b: shared.Book, list: u64, w: f32, h: f32, how: u32) {
-    if b.cover {
-        picture(mut v, "art", w, h, (b.id & 0x3FFF_FFFF).to_u32() | how)
-    } else { typed_cover(mut v, b, w, h) }
-    v.shared("cover${b.id}-$list")
+/// A book's cover in its own colours.
+fn cover(mut v: ui.View<Msg>, b: shared.Book, w: f32, h: f32) {
+    if b.cover { picture(mut v, "art", w, h, (b.id & 0x3FFF_FFFF).to_u32()) } else { typed_cover(mut v, b, w, h) }
 }
 
-/// The place a picked book left.
-fn slot(mut v: ui.View<Msg>, w: f32, h: f32) {
-    v.stack("slot", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, align: .Center, justify: .Center }) { mut v =>
-        v.canvas_static("edge", ui.Size { w, h }) { mut c =>
-            let st = ui.canvas.StrokeStyle { width: 1.0, ink: edge(), dash_period: 8.0, dash_duty: 0.5, caps: ui.CAP_DASH }
-            let (l, r, t, b) = (0.5f32, w - 0.5, 0.5f32, h - 0.5)
-            c.line(ui.canvas.Pt.new(l, t), ui.canvas.Pt.new(r, t), st)
-            c.line(ui.canvas.Pt.new(r, t), ui.canvas.Pt.new(r, b), st)
-            c.line(ui.canvas.Pt.new(r, b), ui.canvas.Pt.new(l, b), st)
-            c.line(ui.canvas.Pt.new(l, b), ui.canvas.Pt.new(l, t), st)
-        }
-        v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => picture(mut v, "drop", 42.0, 55.0, DROP) }
+/// What the button under a cover says, what a screen reader calls it, and whether it is done.
+struct Label { word: str, spoken: str, done: bool, busy: bool }
+
+fn label_of(s: State, b: shared.Book) -> Label {
+    let name = if b.author.is_empty() { b.title.clone() } else { "${b.title}, ${b.author}" }
+    if s.outside {
+        let on = s.has(b.id)
+        return Label { word: if on { "added" } else { "add" }, spoken: if on { "Leave out $name" } else { "Add $name" }, done: on, busy: false }
     }
+    if s.is_sending(b.id) { Label { word: "sending", spoken: "Sending $name", done: false, busy: true } }
+    else if s.on_reader(b.id) { Label { word: "sent", spoken: "On your reader: $name", done: true, busy: false } }
+    else { Label { word: "send", spoken: "Send $name", done: false, busy: false } }
 }
 
+/// A cover, the button that is its lower edge, and its name. All of it can be pressed.
 fn book_cell(s: State, p: Plan, b: shared.Book, mut v: ui.View<Msg>) {
-    let on = s.has(b.id)
+    let label = label_of(s, b)
     v.stack("book${b.id}", ui.Box { w: .Fixed { pt: p.cell }, h: .Fixed { pt: p.row } }) { mut v =>
         let hit = v.style(ui.Style { bg: .Some(none()), color: .Some(none()) })
-        v.button_box("pick", if b.author.is_empty() { b.title.clone() } else { "${b.title}, ${b.author}" }, .Fill, .Fixed { pt: p.art + 62.0 }, hit, .Toggle(b.id))
-        v.describe_switch(on)
-        let over = v.is_hovered(v.last_id())
+        v.button_box("pick", label.spoken, .Fill, .Fixed { pt: p.art + SEND + 62.0 }, hit, .Press(b.id))
+        if label.busy || label.done && !s.outside { v.describe(ui.DISABLED, "") }
+        let over = v.is_hovered(v.last_id()) && !label.busy && !label.done
         v.col("sheet", ui.Box { h: .Fill }) { mut v =>
             v.decorative()
             v.stack("cover", ui.Box { w: .Fixed { pt: p.cell }, h: .Fixed { pt: p.art } }) { mut v =>
-                if on { slot(mut v, p.cell, p.art) } else {
-                    let under = v.style(ui.Style { bg: .Some(hue(0x1d1c1a)) })
-                    v.rect("under", ui.Box { style: under, w: .Fill, h: .Fill })
-                    cover(mut v, b, s.list, p.cell, p.art, if over { PLAIN } else { 0 })
-                }
+                let under = v.style(ui.Style { bg: .Some(hue(0x1d1c1a)) })
+                v.rect("under", ui.Box { style: under, w: .Fill, h: .Fill })
+                cover(mut v, b, p.cell, p.art)
+            }
+            let st = v.style(ui.Style { bg: .Some(if label.done { bone() } else if over { red() } else { panel() }), border_w: 1.0, border: .Some(if label.done { bone() } else if over { red() } else { edge() }) })
+            v.col("send", ui.Box { h: .Fixed { pt: SEND }, justify: .Center, style: st }) { mut v =>
+                write(mut v, "word", label.word, 20.0, ui.Font.aligned(14.0, MONO, .Center), if label.done { ink() } else if label.busy { dim() } else { hue(0xffffff) })
             }
             gap(mut v, "s0", 8.0)
             let lines = wrap(b.title, 14.0, p.cell)
@@ -287,217 +296,284 @@ fn no_books(s: State, p: Plan, mut v: ui.View<Msg>) {
     }
 }
 
+/// Whether the panel has nothing but a sentence to show.
+fn idle(s: State) -> bool { if s.outside { s.count() == 0 && s.shares.is_empty() } else { s.sending.is_empty() && s.sessions.is_empty() } }
+
 /// How tall the panel under the books is, once it has settled.
-fn tall(s: State, p: Plan) -> f32 { if s.count() == 0 && s.sessions.is_empty() { 116.0 } else { between(p.h * 0.3, 176.0, 300.0) } }
+fn tall(s: State, p: Plan) -> f32 { if idle(s) { 160.0 } else { between(p.h * (if s.outside { 0.46 } else { 0.38 }), 210.0, 400.0) } }
 
 /// The panel's inner space above and below, beside the books.
-fn pad_of(p: Plan) -> f32 { if p.low { 16.0 } else { 28.0 } }
-/// The red button's height, beside the books, and the size of the words above it.
-fn press_of(p: Plan) -> f32 { if p.low { 56.0 } else if p.h < 700.0 { 72.0 } else { 104.0 } }
-fn large_of(p: Plan) -> f32 { if p.low { 26.0 } else { 44.0 } }
+fn pad_of(p: Plan) -> f32 { if p.low { 14.0 } else { 28.0 } }
 
-/// Where the reader is drawn.
-fn reader_at(s: State, p: Plan) -> ui.Rect {
-    if !p.wide {
-        let h = tall(s, p)
-        return ui.Rect { x: p.margin, y: p.h - h + 16.0, w: between(p.w * 0.53, 160.0, 380.0).round(), h: h - 16.0 }
-    }
-    let w = p.side - 56.0
-    // The notice's lines are always kept free, so that the reader never changes size.
-    let kept = large_of(p) * 1.15 + press_of(p) + (if p.low { 60.0 } else { 162.0 })
-    ui.Rect { x: p.w - p.side + 28.0, y: pad_of(p), w, h: (p.h - 2.0 * pad_of(p) - kept).min(w * 1.34) }
-}
+const INSET: f32 = 12.0
+const TOP: f32 = 6.0
 
-const INSET: f32 = 10.0
-const TOP: f32 = 4.0
-
-fn rim(w: f32) -> f32 { (w * 0.055).round() }
+fn rim(w: f32) -> f32 { (w * 0.055).round().min(20.0) }
 /// The width a line has on the page of a reader `w` wide.
 fn page_room(w: f32) -> f32 { w - 2.0 * (rim(w) + INSET) }
-/// A line's height there, and its picture's.
-fn entry_size(room: f32) -> (f32, f32) { if room > 220.0 { (66.0, 54.0) } else { (52.0, 39.0) } }
 
-/// The cover on its way to the top of the reader's page, over everything else.
-fn air(s: State, p: Plan, mut v: ui.View<Msg>) {
-    let .Some(id) = s.landing else { return }
-    let r = reader_at(s, p)
-    let (h, art) = entry_size(page_room(r.w))
-    let x = r.x + rim(r.w) + INSET
-    let y = r.y + rim(r.w) + TOP + ((h - 1.0 - art) / 2.0)
-    for b in s.picked { if b.id == id {
-        v.col("air", ui.Box { h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
-            v.decorative()
-            cover(mut v, b, s.list, (art / 1.5).round(), art, FLYING)
-        }
-    } }
-}
-
-/// A line's words, and the name its cross has for a screen reader.
+/// A line's words. `spoken` is the name its cross has for a screen reader.
 struct Words { title: str, under: str, spoken: str }
 
-/// What pressing a line does: anywhere on it, or on its cross only, in a warning colour once `sure`.
-enum Press { Line(Msg), Cross(Msg, bool) }
+/// What a line's cross does, if it has one. It is in a warning colour once `sure`.
+struct Cross { msg: Option<Msg>, sure: bool }
 
-/// A line on the reader's page: a picture, two texts, and a cross.
-fn entry(mut v: ui.View<Msg>, key: str, room: f32, list: u64, book: Option<shared.Book>, landing: bool, words: Words, press: Press) {
-    let big = room > 220.0
-    let (h, art) = entry_size(room)
-    let thumb = (art / 1.5).round()
+/// A line on paper: a picture, two texts, and a cross.
+fn entry(mut v: ui.View<Msg>, key: str, room: f32, book: Option<shared.Book>, words: Words, cross: Cross) {
+    let (h, art): (f32, f32) = (62.0, 48.0)
+    let thumb: f32 = 32.0
     v.stack(key, ui.Box { h: .Fixed { pt: h } }) { mut v =>
-        let hit = v.style(ui.Style { bg: .Some(none()), hover_bg: .Some(hue(0xd8d3c5)), pressed_bg: .Some(hue(0xc8c2b2)), color: .Some(none()) })
-        let sure = press is .Cross(_, true)
-        match press {
-            .Line(msg) => v.button_box("out", words.spoken, .Fill, .Fill, hit, msg.clone())
-            .Cross(msg, _) => v.row("side", ui.Box { h: .Fill }) { mut v =>
+        if cross.msg is .Some(msg) {
+            let hit = v.style(ui.Style { bg: .Some(none()), hover_bg: .Some(hue(0xd8d3c5)), pressed_bg: .Some(hue(0xc8c2b2)), color: .Some(none()) })
+            v.row("side", ui.Box { h: .Fill }) { mut v =>
                 v.spacer("push", .Fill, .Fill)
-                v.button_box("delete", words.spoken, .Fixed { pt: 44.0 }, .Fixed { pt: h - 2.0 }, hit, msg.clone())
+                v.button_box("out", words.spoken, .Fixed { pt: 44.0 }, .Fixed { pt: h - 2.0 }, hit, msg.clone())
             }
         }
         v.col("sheet", ui.Box { h: .Fill }) { mut v =>
             v.decorative()
-            v.row("face", ui.Box { h: .Fill, gap: 10.0, align: .Center }) { mut v =>
-                v.stack("cover", ui.Box { w: .Fixed { pt: thumb }, h: .Fixed { pt: art }, align: .Center }) { mut v =>
-                    if landing { v.spacer("soon", .Fill, .Fill) } else if book is .Some(b) { cover(mut v, b, list, thumb, art, 0) } else {
+            v.row("face", ui.Box { h: .Fill, gap: 12.0, align: .Center }) { mut v =>
+                v.stack("cover", ui.Box { w: .Fixed { pt: thumb }, h: .Fixed { pt: art } }) { mut v =>
+                    if book is .Some(b) { cover(mut v, b, thumb, art) } else {
                         v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => picture(mut v, "drop", 21.0, 28.0, DROP_ON_PAPER) }
                     }
                 }
                 v.col("words", ui.Box {}) { mut v =>
-                    let left = room - thumb - 34.0
-                    let size: f32 = if big { 16.0 } else { 14.0 }
-                    let lines = wrap(words.title, size, left)
-                    if lines.len() > 1 {
-                        // Volumes of a series differ at the end of their names, so the title goes before the author.
-                        write(mut v, "title0", fit(lines[0], size, left), size * 1.25, ui.Font.sized(size, MEDIUM), ink())
-                        write(mut v, "title1", fit(std.text.join(lines[1..].to_vec(), " "), size, left), size * 1.25, ui.Font.sized(size, MEDIUM), ink())
-                    } else {
-                        write(mut v, "title", fit(words.title, size, left), size * 1.35, ui.Font.sized(size, MEDIUM), ink())
-                        write(mut v, "under", fit(words.under, size - 2.0, left), size * 1.2, ui.Font.sized(size - 2.0, SANS), if sure { hue(0xb5122c) } else { soft() })
+                    let left = room - thumb - 56.0
+                    let lines = wrap(words.title, 15.0, left)
+                    let warn = if cross.sure { hue(0xb5122c) } else { soft() }
+                    write(mut v, "title0", fit(if lines.is_empty() { "" } else { lines[0].clone() }, 15.0, left), 19.0, ui.Font.sized(15.0, MEDIUM), ink())
+                    // Volumes of a series differ at the end of their names, so the title goes before the rest.
+                    if lines.len() > 1 { write(mut v, "title1", fit(std.text.join(lines[1..].to_vec(), " "), 15.0, left), 19.0, ui.Font.sized(15.0, MEDIUM), ink()) }
+                    if lines.len() < 2 || cross.sure { write(mut v, "under", fit(words.under, 13.0, left), 17.0, ui.Font.sized(13.0, SANS), warn) }
+                }
+                v.stack("end", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 14.0 } }) { mut v =>
+                    if cross.msg is .Some(_) {
+                        v.canvas_static("cross", ui.Size { w: 14.0, h: 14.0 }) { mut c =>
+                            let st = ui.canvas.StrokeStyle { width: 1.5, ink: if cross.sure { hue(0xb5122c) } else { soft() }, caps: ui.CAP_ROUND }
+                            c.line(ui.canvas.Pt.new(2.0, 2.0), ui.canvas.Pt.new(12.0, 12.0), st)
+                            c.line(ui.canvas.Pt.new(12.0, 2.0), ui.canvas.Pt.new(2.0, 12.0), st)
+                        }
                     }
                 }
-                v.canvas_static("cross", ui.Size { w: 14.0, h: 14.0 }) { mut c =>
-                    let st = ui.canvas.StrokeStyle { width: RULE, ink: if sure { hue(0xb5122c) } else { soft() }, caps: ui.CAP_ROUND }
-                    c.line(ui.canvas.Pt.new(2.0, 2.0), ui.canvas.Pt.new(12.0, 12.0), st)
-                    c.line(ui.canvas.Pt.new(12.0, 2.0), ui.canvas.Pt.new(2.0, 12.0), st)
-                }
             }
-            let rule = v.style(ui.Style { bg: .Some(ink()) })
-            v.rect("rule", ui.Box { style: rule, w: .Fill, h: .Fixed { pt: 1.0 } })
+            rule(mut v, "rule")
         }
     }
 }
 
-/// The reader, `w` by `h`, showing what is on its way and what is waiting on it. `cut` hides its lower end.
-fn reader(s: State, mut v: ui.View<Msg>, w: f32, h: f32, cut: bool) {
-    let rim = rim(w)
-    let chin = if cut { 0.0 } else { (h * 0.13).round() }
-    // A cut reader runs past the edge of the window.
+fn rule(mut v: ui.View<Msg>, key: str) {
+    let st = v.style(ui.Style { bg: .Some(ink()) })
+    v.rect(key, ui.Box { style: st, w: .Fill, h: .Fixed { pt: 1.0 } })
+}
+
+/// Paper `w` by `h` with `s` on it: inside a drawn reader for what is at home, bare for what is
+/// shared. `cut` lets it run past the window's lower edge.
+fn paper(s: State, mut v: ui.View<Msg>, w: f32, h: f32, cut: bool) {
+    let rim = if s.outside { 0.0 } else { rim(w) }
+    let chin = if cut || s.outside { 0.0 } else { (h * 0.13).round() }
     let past: f32 = if cut { 24.0 } else { 0.0 }
-    v.stack("reader", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h + past } }) { mut v =>
-        let paper = v.style(ui.Style { bg: .Some(bone()) })
-        let room = page_room(w)
+    v.stack("paper", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h + past } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(bone()) })
+        let room = w - 2.0 * (rim + INSET)
         v.stack("screen", ui.Box { h: .Fixed { pt: h - chin + past }, pad: ui.Insets { left: rim, top: rim, right: rim, bottom: 0.0 } }) { mut v =>
-            v.rect("glass", ui.Box { style: paper, w: .Fill, h: .Fill })
-            v.scroll("page", ui.Box { h: .Fixed { pt: h - rim - chin }, pad: ui.Insets.xy(INSET, TOP) }) { mut v =>
-                for i in 0..s.picked.len() {
-                    let b = s.picked[s.picked.len() - 1 - i]
-                    entry(mut v, "in${b.id}", room, s.list, .Some(b.clone()), s.landing == .Some(b.id), Words { title: b.title.clone(), under: b.author.clone(), spoken: "Take out ${b.title}" }, .Line(.Toggle(b.id)))
-                }
-                for u in s.uploads { entry(mut v, "file-${u.id}", room, s.list, .None, false, Words { title: u.name.clone(), under: "added file", spoken: "Take out ${u.name}" }, .Line(.DropUpload(u.id.clone()))) }
-                if !s.sessions.is_empty() {
-                    gap(mut v, "a0", 8.0)
-                    write(mut v, "open", "open on your reader", 18.0, ui.Font.sized(mono_size("open on your reader", room, 13.0), MONO), soft())
-                    let at = s.reader_url.strip_prefix("http://") ?? s.reader_url
-                    let size = mono_size(at, room, 26.0)
-                    write(mut v, "address", at, size * 1.3, ui.Font.sized(size, MONO), ink())
-                    gap(mut v, "a1", 4.0)
-                    for x in s.sessions {
-                        let sure = s.doomed == x.id
-                        let books = if x.books == 1 { "1 book" } else { "${x.books} books" }
-                        entry(mut v, x.id, room, s.list, .None, false, Words {
-                            title: books.clone(), under: if sure { "delete?" } else { x.ago.clone() }
-                            spoken: if sure { "Really delete $books, ${x.ago}" } else { "Delete $books, ${x.ago}" }
-                        }, .Cross(.Delete(x.id.clone()), sure))
-                    }
-                } else if s.count() == 0 {
-                    gap(mut v, "h0", 8.0)
-                    tell_all(mut v, "hint", "Books you pick land here.", if room > 220.0 { 16.0 } else { 14.0 }, room, ink())
-                if !cut && h > 260.0 {
-                    gap(mut v, "h1", (h * 0.12).round())
-                    v.col("drop", ui.Box { align: .Center }) { mut v => picture(mut v, "drop", (h * 0.3).round(), (h * 0.395).round(), DROP_ON_PAPER) }
-                }
-                }
+            v.rect("glass", ui.Box { style: st, w: .Fill, h: .Fill })
+            v.scroll(if s.outside { "links" } else { "page" }, ui.Box { h: .Fixed { pt: h - rim - chin }, pad: ui.Insets.xy(INSET, TOP) }) { mut v =>
+                if s.outside { outside_page(s, mut v, room) } else { home_page(s, mut v, room) }
+                gap(mut v, "end", 10.0)
             }
         }
         // Its body has a hole where the screen is.
-        picture(mut v, "body", w, h + past, if cut { BODY_CUT } else { BODY })
+        if !s.outside { picture(mut v, "body", w, h + past, if cut { BODY_CUT } else { BODY }) }
+    }
+}
+
+/// What the reader at home shows, under the address to open there.
+fn home_page(s: State, mut v: ui.View<Msg>, room: f32) {
+    gap(mut v, "a0", 4.0)
+    write(mut v, "open", "open this on your reader", 18.0, ui.Font.sized(mono_size("open this on your reader", room, 13.0), MONO), soft())
+    let size = mono_size(s.reader_url, room, 24.0)
+    write(mut v, "address", s.reader_url, size * 1.35, ui.Font.sized(size, MONO), ink())
+    gap(mut v, "a1", 6.0)
+    if idle(s) {
+        rule(mut v, "a2")
+        gap(mut v, "a3", 8.0)
+        tell_all(mut v, "hint", "Books you send appear there by themselves.", 14.0, room, ink())
+        return
+    }
+    rule(mut v, "a2")
+    for i in 0..s.sending.len() {
+        let b = s.sending[s.sending.len() - 1 - i]
+        entry(mut v, "sending${b.id}", room, .Some(b.clone()), Words { title: b.title.clone(), under: "sending", spoken: "" }, Cross { msg: .None, sure: false })
+    }
+    for x in s.sessions {
+        let title = name_of(x)
+        entry(mut v, x.id, room, book_of(s, x), Words { title: title.clone(), under: x.ago.clone(), spoken: "Take $title off your reader" }, Cross { msg: .Some(.TakeOff(x.id.clone())), sure: false })
+    }
+}
+
+fn name_of(x: shared.SessionSummary) -> str { if x.files > 1 { "${x.title} and ${x.files - 1} more" } else { x.title.clone() } }
+
+/// The first book of `x`, if it is among those listed.
+fn book_of(s: State, x: shared.SessionSummary) -> Option<shared.Book> {
+    if x.books.is_empty() { return .None }
+    for b in s.books { if b.id == x.books[0] { return .Some(b.clone()) } }
+    .None
+}
+
+/// How often the way in is asked for before the page says that it takes too long.
+const PATIENCE: u64 = 25
+
+/// What is picked for the next link, then the links there are.
+fn outside_page(s: State, mut v: ui.View<Msg>, room: f32) {
+    for i in 0..s.picked.len() {
+        let b = s.picked[s.picked.len() - 1 - i]
+        entry(mut v, "in${b.id}", room, .Some(b.clone()), Words { title: b.title.clone(), under: b.author.clone(), spoken: "Take out ${b.title}" }, Cross { msg: .Some(.Press(b.id)), sure: false })
+    }
+    for u in s.uploads { entry(mut v, "file-${u.id}", room, .None, Words { title: u.name.clone(), under: "added file", spoken: "Take out ${u.name}" }, Cross { msg: .Some(.DropUpload(u.id.clone())), sure: false }) }
+    if idle(s) {
+        gap(mut v, "h0", 8.0)
+        tell_all(mut v, "hint", "For someone who isn't on your Wi-Fi: add books, then make a link. It works for a day.", 14.0, room, ink())
+    }
+    for i in 0..s.shares.len() {
+        let x = s.shares[i]
+        let sure = s.doomed == x.id
+        let title = name_of(x)
+        v.col("share-${x.id}", ui.Box {}) { mut v =>
+            entry(mut v, "head", room, book_of(s, x), Words {
+                title: title.clone(), under: if sure { "stop sharing?" } else { x.ago.clone() }
+                spoken: if sure { "Really stop sharing $title" } else { "Stop sharing $title" }
+            }, Cross { msg: .Some(.Stop(x.id.clone())), sure })
+            gap(mut v, "g0", 10.0)
+            if s.address.is_empty() {
+                tell_all(mut v, "wait", if s.tries > PATIENCE { "This takes too long. Check that your server is on the internet." } else { "Opening a way in. This takes a few seconds." }, 14.0, room, ink())
+            } else { share_link(s, x, i == 0, mut v, room) }
+            gap(mut v, "g1", 16.0)
+        }
+    }
+}
+
+/// The address and code of `x`, to copy, to type, or with `code` to scan.
+fn share_link(s: State, x: shared.SessionSummary, code: bool, mut v: ui.View<Msg>, room: f32) {
+    let link = s.link(x)
+    paper_block(mut v, "copy", "copy link", "Copy the link to ${name_of(x)}", 44.0, .Copy(link.clone()))
+    gap(mut v, "l0", 12.0)
+    tell_all(mut v, "or", "Or type this address, then the code:", 13.0, room, soft())
+    let host = s.address.strip_prefix("https://") ?? s.address
+    let name = host.strip_suffix(".trycloudflare.com") ?? host
+    let size = mono_size(name, room, 16.0)
+    write(mut v, "name", name, size * 1.4, ui.Font.sized(size, MONO), ink())
+    if name.len() < host.len() { write(mut v, "rest", ".trycloudflare.com", size * 1.4, ui.Font.sized(size, MONO), ink()) }
+    write(mut v, "code", x.code, 42.0, ui.Font.sized(30.0, MONO), ink())
+    if code {
+        gap(mut v, "l1", 8.0)
+        qr_code(mut v, link, room)
+    }
+}
+
+/// The QR code of `link`, in whole points so that its squares meet.
+fn qr_code(mut v: ui.View<Msg>, link: str, room: f32) {
+    let dark = qr(link)
+    if dark.is_empty() { return }
+    let u = (room / QR_SIDE.to_f32()).to_u64().to_f32().min(5.0)
+    let side = u * QR_SIDE.to_f32()
+    v.col("qr", ui.Box { w: .Fixed { pt: side } }) { mut v =>
+        v.decorative()
+        // A few rows at a time: one canvas takes 256 lines.
+        let at: u64 = 0
+        while at < QR_SIDE {
+            let end = if at + 8 < QR_SIDE { at + 8 } else { QR_SIDE }
+            v.canvas_static("part$at", ui.Size { w: side, h: (end - at).to_f32() * u }) { mut c =>
+                for y in at..end {
+                    let from: u64 = 0
+                    for x in 0..QR_SIDE + 1 {
+                        if x < QR_SIDE && dark[y * QR_SIDE + x] { continue }
+                        let line = ((y - at).to_f32() + 0.5) * u
+                        if x > from { c.line(ui.canvas.Pt.new(from.to_f32() * u, line), ui.canvas.Pt.new(x.to_f32() * u, line), ui.canvas.StrokeStyle { width: u, ink: ink() }) }
+                        from = x + 1
+                    }
+                }
+            }
+            at = end
+        }
     }
 }
 
 /// The one red button.
-fn go(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+fn go(s: State, mut v: ui.View<Msg>, h: f32) {
     let ready = s.ready()
-    v.stack("go", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+    v.stack("go", ui.Box { h: .Fixed { pt: h } }) { mut v =>
         let st = v.style(ui.Style {
-            bg: .Some(if ready { hue(0x3a0812) } else { none() }), hover_bg: .Some(if ready { hue(0x6d1022) } else { none() }), pressed_bg: .Some(if ready { hue(0xe8203e) } else { none() })
+            bg: .Some(if ready { red() } else { none() }), hover_bg: .Some(if ready { hue(0xc8152f) } else { none() }), pressed_bg: .Some(if ready { hue(0x9c0f24) } else { none() })
             border_w: 1.0, border: .Some(if ready { red() } else { edge() }), color: .Some(none())
         })
-        v.button_box("hit", s.label(), .Fill, .Fill, st, .Create)
+        v.button_box("hit", if s.creating { "Making a link" } else { "Make a link" }, .Fill, .Fill, st, .Create)
         if !ready { v.describe(ui.DISABLED, "") }
-        v.stack("sheet", ui.Box { h: .Fill }) { mut v =>
+        v.col("face", ui.Box { h: .Fill, justify: .Center }) { mut v =>
             v.decorative()
-            if ready { picture(mut v, "print", w, h, KEY) }
-            v.col("face", ui.Box { h: .Fill, justify: .Center }) { mut v =>
-                let size = between(h * 0.26, 18.0, 28.0)
-                write(mut v, "word", "drop", size * 1.3, ui.Font.aligned(size, MONO, .Center), if ready { hue(0xffffff) } else { dim() })
+            write(mut v, "word", if s.creating { "making a link" } else { "make a link" }, 24.0, ui.Font.aligned(17.0, MONO, .Center), if ready { hue(0xffffff) } else { dim() })
+        }
+    }
+}
+
+/// Two tabs: for the reader at home, and for somebody else.
+fn tabs(s: State, mut v: ui.View<Msg>) {
+    v.row("tabs", ui.Box { h: .Fixed { pt: TABS } }) { mut v =>
+        for (key, word, spoken, side) in [("home", "my reader", "My reader", false), ("away", "share outside", "Share outside", true)] {
+            let on = s.outside == side
+            v.stack(key, ui.Box { h: .Fill }) { mut v =>
+                let st = v.style(ui.Style { bg: .Some(if on { bone() } else { none() }), hover_bg: .Some(if on { bone() } else { hue(0x2a2925) }), pressed_bg: .Some(hue(0x3a3833)), border_w: 1.0, border: .Some(if on { bone() } else { edge() }), color: .Some(none()) })
+                v.button_box("hit", spoken, .Fill, .Fill, st, .Side(side))
+                v.describe_switch(on)
+                v.col("face", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+                    v.decorative()
+                    write(mut v, "word", word, 20.0, ui.Font.aligned(14.0, MONO, .Center), if on { ink() } else { bone() })
+                }
             }
         }
     }
 }
 
-fn headline(s: State, mut v: ui.View<Msg>, room: f32, most: f32) {
-    let text = s.headline()
-    write(mut v, "headline", text, most * 1.15, ui.Font.sized(mono_size(text, room, most), MONO), bone())
-}
-
 fn beside(s: State, p: Plan, mut v: ui.View<Msg>) {
-    let st = v.style(ui.Style { bg: .Some(panel()), pad: ui.Insets.xy(28.0, pad_of(p)) })
-    let at = reader_at(s, p)
-    let room = at.w
+    let pad = pad_of(p)
+    let st = v.style(ui.Style { bg: .Some(panel()), pad: ui.Insets.xy(28.0, pad) })
+    let room = p.side - 56.0
+    // The notice's lines are always kept free, so that the paper never changes size.
+    let below = (if p.low { 40.0 } else { 118.0 }) + (if s.outside { 64.0 } else { 0.0 })
+    let free = p.h - 2.0 * pad - TABS - 14.0 - below
     v.col("tray", ui.Box { w: .Fixed { pt: p.side }, h: .Fill, style: st }) { mut v =>
-        reader(s, mut v, at.w, at.h, false)
-        gap(mut v, "s0", if p.low { 8.0 } else { 20.0 })
-        headline(s, mut v, room, large_of(p))
-        if !s.notice.is_empty() && !s.needs_key() { tell_all(mut v, "notice", s.notice, if p.low { 13.0 } else { 15.0 }, room, bone()) }
+        tabs(s, mut v)
+        gap(mut v, "s0", 14.0)
+        paper(s, mut v, room, if s.outside { free } else { free.min(room * 1.4) }, false)
+        gap(mut v, "s1", 8.0)
+        if !s.notice.is_empty() && !s.needs_key() { tell_all(mut v, "notice", s.notice, if p.low { 12.0 } else { 14.0 }, room, bone()) }
         v.spacer("push", .Fill, .Fill)
-        if !p.low {
-            add_file(s, mut v, .Fill, 48.0)
-            gap(mut v, "s1", 12.0)
+        if !p.low { add_file(s, mut v, .Fill, 48.0) }
+        if s.outside {
+            gap(mut v, "s2", 12.0)
+            go(s, mut v, 52.0)
         }
-        go(s, mut v, room, press_of(p))
     }
 }
 
 fn under(s: State, p: Plan, mut v: ui.View<Msg>) {
-    let idle = s.count() == 0 && s.sessions.is_empty()
     let h = v.spring("tall", tall(s, p), ui.motion.REFLOW)
-    let w = reader_at(s, p).w
-    let left = p.w - 2.0 * p.margin - w - 16.0
     let st = v.style(ui.Style { bg: .Some(panel()) })
-    v.col("tray", ui.Box { style: st }) { mut v =>
+    let room = p.w - 2.0 * p.margin
+    let press: f32 = if s.outside && s.count() > 0 { 64.0 } else { 0.0 }
+    v.col("tray", ui.Box { style: st, pad: ui.Insets.xy(p.margin, 0.0) }) { mut v =>
         if !s.notice.is_empty() && !s.needs_key() {
-            v.col("said", ui.Box { pad: ui.Insets { left: p.margin, top: 14.0, right: p.margin, bottom: 0.0 } }) { mut v => tell_all(mut v, "notice", s.notice, 15.0, p.w - 2.0 * p.margin, bone()) }
+            gap(mut v, "n0", 12.0)
+            tell_all(mut v, "notice", s.notice, 15.0, room, bone())
         }
-        v.row("line", ui.Box { h: .Fixed { pt: h }, gap: 16.0, pad: ui.Insets { left: p.margin, top: 16.0, right: p.margin, bottom: 0.0 } }) { mut v =>
-            reader(s, mut v, w, h - 16.0, true)
-            v.col("side", ui.Box { h: .Fill, align: .End }) { mut v =>
-                // With nothing to count, the reader's own page says what to do.
-                let large: f32 = if idle { 0.0 } else { 34.0 }
-                if !idle { headline(s, mut v, left, large) }
-                v.spacer("push", .Fill, .Fill)
-                let room = h - 16.0 - large * 1.15 - 16.0 - (if idle { 0.0 } else { 8.0 })
-                let round = left.min(room).min(150.0)
-                go(s, mut v, round, round)
-                gap(mut v, "s1", 16.0)
+        gap(mut v, "s0", 10.0)
+        tabs(s, mut v)
+        gap(mut v, "s1", 10.0)
+        v.col("hold", ui.Box { h: .Fixed { pt: h - TABS - 20.0 }, align: .Center }) { mut v =>
+            paper(s, mut v, room.min(560.0), h - TABS - 20.0 - press, press == 0.0)
+            if press > 0.0 {
+                gap(mut v, "s2", 6.0)
+                go(s, mut v, 50.0)
             }
         }
     }
@@ -531,7 +607,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 under(s, p, mut v)
             }
         }
-        air(s, p, mut v)
     }
 }
 

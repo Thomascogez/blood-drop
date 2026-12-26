@@ -107,7 +107,7 @@ test "without Bindery the sessions still work" {
             let down = call(.Get, "/new/api/books", "")?
             assert down.status == 502 && message_of(down) == "Can't reach Bindery at http://b"
             assert text_of(call(.Get, "/new/api/status", "")?).contains("\"down\"")
-            assert text_of(call(.Get, "/new/api/sessions", "")?) == "[{\"id\":\"$id\",\"ago\":\"Just now\",\"books\":2}]"
+            assert text_of(call(.Get, "/new/api/sessions", "")?) == "[{\"id\":\"$id\",\"ago\":\"Just now\",\"title\":\"a\",\"files\":2,\"books\":[],\"code\":\"\"}]"
         }
     }
 }
@@ -118,7 +118,7 @@ test "a session is made, listed and deleted" {
             let r = call(.Post, "/new/api/sessions", "{\"book_ids\":[1,2]}")?
             assert r.status == 201
             let made = std.json.decode<shared.SessionSummary>(text_of(r))?
-            assert made.books == 2 && get(conf(), made.id) != .None
+            assert made.files == 2 && made.books.len() == 2 && made.code.is_empty() && get(conf(), made.id) != .None
             assert call(.Delete, "/new/api/sessions/${made.id}", "")?.status == 204
             assert list(conf()).is_empty()
             assert call(.Delete, "/new/api/sessions/${made.id}", "")?.status == 204
@@ -136,8 +136,8 @@ test "a session that can't be made says why" {
             for (body, code, told) in [
                 ("{\"book_ids\":[1,3]}", 409u16, "Trois: Bindery no longer has its file."),
                 ("{}", 400u16, "Pick a book first."),
-                ("{\"book_ids\":[${many}1]}", 400u16, "A session holds up to 20 books."),
-                ("{\"book_ids\":[1,1,1,1,1]}", 409u16, "There is no room left. Delete a session first."),
+                ("{\"book_ids\":[${many}1]}", 400u16, "You can share up to 20 books at once."),
+                ("{\"book_ids\":[1,1,1,1,1]}", 409u16, "There is no room left. Take a book off your reader first."),
                 ("{\"upload_ids\":[\"x\"]}", 409u16, "An added file is gone. Add it again."),
                 ("not json", 400u16, "The page sent something unreadable. Reload it."),
             ] {

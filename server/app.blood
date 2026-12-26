@@ -4,7 +4,7 @@ namespace server
 priv const ROOT: u32 = 1
 priv const HEALTH: u32 = 2
 priv const JOIN: u32 = 3
-priv const SESSION: u32 = 4
+priv const CHANGES: u32 = 4
 priv const FILE: u32 = 5
 priv const STATUS: u32 = 6
 priv const KEY_SAVE: u32 = 7
@@ -16,6 +16,8 @@ priv const DELETE: u32 = 12
 priv const UPLOAD: u32 = 13
 priv const LIBRARY: u32 = 14
 priv const ASSET: u32 = 15
+priv const SHARES: u32 = 16
+priv const LIVE: u32 = 17
 
 /// The largest body of any request but an added file.
 priv const SMALL_BODY: u64 = 65_536
@@ -57,8 +59,9 @@ pub layer Exchange.Drop(move c: Config): http.Exchange needs { Benches, Download
         b.add_with_plan(.Get, "/", ROOT, .Worker { max_bytes: .Some(0) })?
         b.add_with_plan(.Get, "/health", HEALTH, .Discard)?
         b.add_with_plan(.Get, "/join", JOIN, .Worker { max_bytes: .Some(0) })?
-        b.add_with_plan(.Get, "/join/{session}", SESSION, .Worker { max_bytes: .Some(0) })?
+        b.add_with_plan(.Get, "/join/changes", CHANGES, .Worker { max_bytes: .Some(0) })?
         b.add_with_plan(.Get, "/join/{session}/{file}/{name}", FILE, .Worker { max_bytes: .Some(0) })?
+        b.add_with_plan(.Get, "/join/live.js", LIVE, .Discard)?
         b.add_with_plan(.Get, "/new", LIBRARY, .Discard)?
         b.add_with_plan(.Get, "/new/assets/{name}", ASSET, .Worker { max_bytes: .Some(0) })?
         b.add_with_plan(.Get, "/new/api/status", STATUS, .Worker { max_bytes: .Some(0) })?
@@ -66,6 +69,7 @@ pub layer Exchange.Drop(move c: Config): http.Exchange needs { Benches, Download
         b.add_with_plan(.Get, "/new/api/books", BOOKS, .Worker { max_bytes: .Some(0) })?
         b.add_with_plan(.Get, "/new/api/covers/{id}", COVER, .Worker { max_bytes: .Some(0) })?
         b.add_with_plan(.Get, "/new/api/sessions", SESSIONS, .Worker { max_bytes: .Some(0) })?
+        b.add_with_plan(.Get, "/new/api/shares", SHARES, .Worker { max_bytes: .Some(0) })?
         b.add_with_plan(.Post, "/new/api/sessions", CREATE, .Worker { max_bytes: .Some(SMALL_BODY) })?
         b.add_with_plan(.Delete, "/new/api/sessions/{id}", DELETE, .Worker { max_bytes: .Some(SMALL_BODY) })?
         b.add_with_plan(.Post, "/new/api/uploads", UPLOAD, .Worker {})?
@@ -79,9 +83,7 @@ pub layer Exchange.Drop(move c: Config): http.Exchange needs { Benches, Download
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome { answer(c, meta, req) }
 
     fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
-        let .Some((path, at)) = Downloads.next(meta.conn_id.raw()) else { return .Abort }
-        // A session removed meanwhile cuts the download short, and the reader sees it fail.
-        try { if read_piece(path, at, mut out)? < PIECE { .Done } else { .More } } catch { std.sys.IoError { .. } => .Abort }
+        next_piece(meta, mut out)
     }
 
     fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) { Downloads.stop(meta.conn_id.raw()) }
@@ -89,6 +91,12 @@ pub layer Exchange.Drop(move c: Config): http.Exchange needs { Benches, Download
 
 pub layer WorkerHandler.Drop(move c: Config): http.WorkerHandler needs { Benches, Downloads, http.Client, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, Turn } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome { answer(c, meta, req) }
+}
+
+fn next_piece(meta: http.RequestMeta, mut out: std.bytes.Bytes) -> http.PullStep needs { Downloads, std.sys.Fs } {
+    let .Some((path, at)) = Downloads.next(meta.conn_id.raw()) else { return .Abort }
+    // A session removed meanwhile cuts the download short, and the reader sees it fail.
+    try { if read_piece(path, at, mut out)? < PIECE { .Done } else { .More } } catch { std.sys.IoError { .. } => .Abort }
 }
 
 fn read_piece(path: str, at: u64, mut out: std.bytes.Bytes) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -110,11 +118,13 @@ fn answer(c: Config, meta: http.RequestMeta, req: http.Request) -> http.Outcome
         ROOT => if reader is .None { reply(http.Response.empty(302).with_header("Location", "/new")) } else { reply(sessions_reply(c, req)) }
         HEALTH => reply(http.Response.text(200, "ok"))
         JOIN => reply(sessions_reply(c, req))
-        SESSION => match get(c, req.param(0) ?? "") {
-            .Some(s) => reply(http.Response.html(200, session_page(s, reader ?? .Other)))
-            .None => reply(ended_reply())
+        CHANGES => reply(http.Response.text(200, shown(at_home(c))))
+        FILE => match get(c, req.param(0) ?? "") {
+            // What is shared outside isn't for the page at home.
+            .Some(s) => if s.code.is_empty() { download(c, meta, req, s, Door { home: "/join", files: "/join/${s.id}" }) } else { reply(gone_reply("/join")) }
+            .None => reply(gone_reply("/join"))
         }
-        FILE => download(c, meta, req)
+        LIVE => reply(live_reply())
         LIBRARY => reply(http.Response.html(200, library_page()))
         // The browser asks each time whether its copy is still good, so an update shows at once.
         ASSET => .Reply(http.serve_file(std.path.OsPath.from_str(c.web_dir), req.param(0) ?? "", req, http.FileOptions { cache_control: .Some("no-cache") }))
@@ -123,6 +133,7 @@ fn answer(c: Config, meta: http.RequestMeta, req: http.Request) -> http.Outcome
         BOOKS => reply(books_reply(c, req))
         COVER => .Reply(cover_reply(c, req))
         SESSIONS => reply(sessions_list_reply(c))
+        SHARES => reply(shares_reply(c))
         CREATE => reply(create_reply(c, req))
         DELETE => reply(delete_reply(c, req))
         UPLOAD => reply(upload_reply(c, req))
@@ -132,11 +143,14 @@ fn answer(c: Config, meta: http.RequestMeta, req: http.Request) -> http.Outcome
 
 fn reply(move r: http.Response) -> http.Outcome { .Reply((move r).with_header("Cache-Control", "no-store")) }
 
-fn ended_reply() -> http.Response { http.Response.html(404, ended_page()) }
+fn gone_reply(home: str) -> http.Response { http.Response.html(404, gone_page(home)) }
 
 fn sessions_reply(c: Config, req: http.Request) -> http.Response needs { std.sys.Clock, std.sys.Fs } {
-    http.Response.html(200, join_page(list(c), now_s(), "${address(req)}/new"))
+    let reader = detect(req.header("User-Agent") ?? "") ?? .Other
+    http.Response.html(200, reader_page(at_home(c), reader, now_s()))
 }
+
+fn live_reply() -> http.Response { http.Response.text(200, LIVE_JS.clone()).with_header("Content-Type", "text/javascript; charset=utf-8") }
 
 /// The scheme and host the browser used, also through a proxy. Only shown, never trusted.
 fn address(req: http.Request) -> str {
@@ -145,9 +159,9 @@ fn address(req: http.Request) -> str {
     "$scheme://$host"
 }
 
-fn download(c: Config, meta: http.RequestMeta, req: http.Request) -> http.Outcome
+/// Sends the file of `s` that the address names, in the form the reader wants.
+fn download(c: Config, meta: http.RequestMeta, req: http.Request, s: Session, door: Door) -> http.Outcome
     needs { Benches, Downloads, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random } {
-    let .Some(s) = get(c, req.param(0) ?? "") else { return reply(ended_reply()) }
     let wanted = req.param(1) ?? ""
     for f in s.files {
         if f.id != wanted { continue }
@@ -156,11 +170,11 @@ fn download(c: Config, meta: http.RequestMeta, req: http.Request) -> http.Outcom
         let .Some(t) = target else { return send(meta, req, files_dir(c, s), disk_name(f), kind_of(ext_of(f.name))) }
         try { let _ = convert(c, s, f, t)? } catch {
             // It may have been deleted while its copy was being made.
-            e => return reply(if get(c, s.id) is .None { ended_reply() } else { http.Response.html(500, unconverted_page(s, f, reader, e)) })
+            e => return reply(if get(c, s.id) is .None { gone_reply(door.home) } else { http.Response.html(500, unconverted_page(f, door, reader, e)) })
         }
         return send(meta, req, converted_dir(c, s), converted_name(f, t), kind_of(if t == .Kepub { "epub" } else { "mobi" }))
     }
-    reply(ended_reply())
+    reply(gone_reply(door.home))
 }
 
 /// Sends `dir/name` as an attachment. Kobo names a download after the last part of its address, so

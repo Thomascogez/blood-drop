@@ -10,15 +10,20 @@ pub enum Msg {
     More
     /// The first row of covers to draw.
     Window(u64)
-    Toggle(u64)
-    /// This book's cover has reached the reader.
-    Landed(u64)
+    /// Shows what is for the reader at home, or with `true` what is shared outside.
+    Side(bool)
+    /// A press on a book: sends it to the reader at home, or picks it for sharing.
+    Press(u64)
     PickFile
     DropUpload(str)
+    /// Makes one link for everything picked.
     Create
-    /// Asks first: the same session has to be named twice.
-    Delete(str)
+    TakeOff(str)
+    /// Asks first: the same sharing has to be named twice.
+    Stop(str)
     Spare(str)
+    Copy(str)
+    AskShares
     Key(str)
     SaveKey
     Retry
@@ -27,12 +32,9 @@ pub enum Msg {
 
 /// What a call was for.
 @derive(Eq, Copy)
-enum Purpose { Status, Books, Sessions, Key, Create, Delete, File }
+enum Purpose { Status, Books, Sessions, Shares, Find, Key, Send, Create, Delete, File, Copy }
 
 struct Waiting { id: u64, purpose: Purpose, about: str }
-
-@derive(Eq, Copy)
-enum Outcome { None, Ready, Failed }
 
 pub struct State {
     query: str = ""
@@ -50,19 +52,28 @@ pub struct State {
     /// Why there are no books to show.
     trouble: str = ""
 
-    picked: Vec<shared.Book> = []
-    /// The book whose cover is on its way to the reader.
-    landing: Option<u64> = .None
-    uploads: Vec<shared.Upload> = []
-    adding: bool = false
-    creating: bool = false
-    outcome: Outcome = .None
+    /// Whether the page shows what is shared outside.
+    outside: bool = false
+    /// Books on their way to the reader at home, and what is there.
+    sending: Vec<shared.Book> = []
     sessions: Vec<shared.SessionSummary> = []
-    /// The session that one more press deletes.
+    adding: bool = false
+
+    /// Picked for the next link.
+    picked: Vec<shared.Book> = []
+    uploads: Vec<shared.Upload> = []
+    creating: bool = false
+    shares: Vec<shared.SessionSummary> = []
+    /// Where shares are reached, empty until the way in is open, and how often it was asked for.
+    address: str = ""
+    tries: u64 = 0
+    /// Whether the next question about it is already planned.
+    asking: bool = false
+    /// The sharing that one more press stops.
     doomed: str = ""
-    /// One line above the button: what just happened, or why it didn't.
+    /// One line: what just happened, or why it didn't.
     notice: str = ""
-    /// Good news for a screen reader. The page shows it as an open session.
+    /// Good news for a screen reader. The page shows it on the reader.
     spoken: str = ""
 
     bindery: str = ""
@@ -83,18 +94,11 @@ fn State.count(s: State) -> u64 { s.picked.len() + s.uploads.len() }
 fn State.ready(s: State) -> bool { s.count() > 0 && !s.creating }
 fn State.needs_key(s: State) -> bool { s.bindery == "no_key" || s.bindery == "bad_key" }
 fn State.has(s: State, book: u64) -> bool { s.picked.any({ b => b.id == book }) }
+fn State.is_sending(s: State, book: u64) -> bool { s.sending.any({ b => b.id == book }) }
+fn State.on_reader(s: State, book: u64) -> bool { s.sessions.any({ x => x.books.any({ b => b == book }) }) }
 
-/// What a screen reader calls the button.
-fn State.label(s: State) -> str {
-    let n = s.count()
-    if s.creating { "Dropping" } else if n == 0 { "Pick a book" } else if n == 1 { "Drop 1 book" } else { "Drop $n books" }
-}
-
-/// The large words above the button.
-fn State.headline(s: State) -> str {
-    let n = s.count()
-    if s.creating { "dropping" } else if n == 1 { "1 book" } else if n > 0 { "$n books" } else if s.outcome == .Ready { "ready" } else { "pick a book" }
-}
+/// The link to one sharing.
+fn State.link(s: State, x: shared.SessionSummary) -> str { "${s.address}/${x.code}" }
 
 /// Queues `call`, which gets its id here. `about` is what its answer will need to know.
 fn State.call(mut s: State, purpose: Purpose, move call: shared.Call, about: str) {
@@ -116,13 +120,21 @@ fn State.ask_books(mut s: State, offset: u64) {
 fn State.ask_everything(mut s: State) {
     s.call(.Status, shared.Call { method: "GET", path: "/new/api/status" }, "")
     s.call(.Sessions, shared.Call { method: "GET", path: "/new/api/sessions" }, "")
+    s.ask_shares()
     s.ask_books(0)
+}
+
+fn State.ask_shares(mut s: State) { s.call(.Shares, shared.Call { method: "GET", path: "/new/api/shares" }, "") }
+
+/// Sends `req` to the reader at home. `about` is the book it is, if it is one.
+fn State.send(mut s: State, req: shared.CreateSession, about: str) {
+    s.call(.Send, shared.Call { method: "POST", path: "/new/api/sessions", body: std.json.encode<shared.CreateSession>(req) }, about)
 }
 
 /// Whether one more book fits. If not, the page says so.
 fn State.has_room(mut s: State) -> bool {
     if s.count() < s.max_books { return true }
-    s.notice = "A session holds up to ${s.max_books} books."
+    s.notice = "You can share up to ${s.max_books} books at once."
     false
 }
 
@@ -147,24 +159,28 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if s.next_offset is .Some(at) { s.ask_books(at) }
         }
         .Window(first) => s.first = first
-        .Toggle(id) => {
+        .Side(outside) => {
+            s.outside = outside
             s.notice = ""
-            s.outcome = .None
+        }
+        .Press(id) => {
+            s.notice = ""
             s.spoken = ""
-            s.landing = .None
-            if s.has(id) { s.picked = s.picked.filter { b => b.id != id } }
-            else if s.has_room() {
-                for b in s.books.clone() { if b.id == id {
-                    s.picked.push(b.clone())
-                    s.landing = .Some(id)
-                    cmds.after(std.time.millis(450), .Landed(id))
-                } }
+            let book: Option<shared.Book> = .None
+            for b in s.books { if b.id == id { book = .Some(b.clone()) } }
+            if s.outside {
+                if s.has(id) { s.picked = s.picked.filter { b => b.id != id } }
+                else if book is .Some(b) { if s.has_room() { s.picked.push(b.clone()) } }
+            } else if !s.is_sending(id) && !s.on_reader(id) {
+                if book is .Some(b) {
+                    s.sending.push(b.clone())
+                    s.send(shared.CreateSession { book_ids: [id] }, "$id")
+                }
             }
         }
-        .Landed(id) => if s.landing == .Some(id) { s.landing = .None }
         .PickFile => if !s.adding {
             s.notice = ""
-            if s.has_room() {
+            if !s.outside || s.has_room() {
                 s.adding = true
                 s.call(.File, shared.Call { method: "PICK_FILE", path: "/new/api/uploads" }, "")
             }
@@ -174,21 +190,32 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.uploads = s.uploads.filter { u => u.id != id }
         }
         .Create => if s.ready() {
-            let req = shared.CreateSession { book_ids: s.picked.map({ b => b.id }), upload_ids: s.uploads.map({ u => u.id.clone() }) }
+            let req = shared.CreateSession { book_ids: s.picked.map({ b => b.id }), upload_ids: s.uploads.map({ u => u.id.clone() }), outside: true }
             s.call(.Create, shared.Call { method: "POST", path: "/new/api/sessions", body: std.json.encode<shared.CreateSession>(req) }, "")
             s.creating = true
             s.notice = ""
-            s.outcome = .None
             s.spoken = ""
         }
+        .TakeOff(id) => {
+            s.notice = ""
+            s.call(.Delete, shared.Call { method: "DELETE", path: "/new/api/sessions/$id" }, id)
+        }
         .Spare(id) => if s.doomed == id { s.doomed = "" }
-        .Delete(id) => if s.doomed != id {
+        .Stop(id) => if s.doomed != id {
             s.doomed = id.clone()
             cmds.after(std.time.millis(6000), .Spare(id))
         } else {
             s.doomed = ""
             s.notice = ""
             s.call(.Delete, shared.Call { method: "DELETE", path: "/new/api/sessions/$id" }, id)
+        }
+        .Copy(link) => {
+            s.notice = ""
+            s.call(.Copy, shared.Call { method: "COPY", path: "", body: link }, "")
+        }
+        .AskShares => {
+            s.asking = false
+            if !s.shares.is_empty() { s.ask_shares() }
         }
         .Key(k) => s.key = k
         .SaveKey => if !s.saving && !s.key.is_empty() {
@@ -198,6 +225,11 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .Retry => s.ask_everything()
         .Replied(r) => if r.id == 0 { s.ask_everything() } else { replied(mut s, r) }
+    }
+    // The way in opens a few seconds after the first sharing, and gets another address if it is lost.
+    if !s.shares.is_empty() && !s.asking {
+        s.asking = true
+        cmds.after(std.time.millis(if s.address.is_empty() { 1_500 } else { 15_000 }), .AskShares)
     }
     cmds
 }
@@ -222,6 +254,26 @@ fn replied(mut s: State, r: shared.Reply) {
             s.bindery = st.bindery.clone()
             s.reader_url = st.reader_url.clone()
             s.max_books = st.max_books
+            s.call(.Find, shared.Call { method: "FIND", path: "", body: st.reader_url.clone() }, "")
+        }
+        .Find => if ok && !r.body.is_empty() { s.reader_url = r.body.clone() }
+        .Shares => if ok {
+            let now = std.json.decode<shared.Shares>(r.body) ?? return
+            s.address = now.address.clone()
+            s.tries = if s.address.is_empty() { s.tries + 1 } else { 0 }
+            s.shares = now.items.clone()
+        }
+        .Copy => s.notice = if ok { "Link copied." } else { "Your browser doesn't allow copying here. Select the link by hand." }
+        .Send => {
+            s.sending = s.sending.filter { b => "${b.id}" != about }
+            if !ok { s.notice = refusal(r) } else {
+                let made = std.json.decode<shared.SessionSummary>(r.body) ?? {
+                    s.notice = UNREADABLE.clone()
+                    return
+                }
+                s.spoken = "${made.title} is on your reader's page"
+                s.sessions = newest_first(made, s.sessions)
+            }
         }
         .Sessions => if ok { s.sessions = std.json.decode<Vec<shared.SessionSummary>>(r.body) ?? return }
         .Books => {
@@ -252,24 +304,22 @@ fn replied(mut s: State, r: shared.Reply) {
         }
         .Create => {
             s.creating = false
-            s.outcome = .Failed
             if !ok { s.notice = refusal(r) } else {
                 let made = std.json.decode<shared.SessionSummary>(r.body) ?? {
                     s.notice = UNREADABLE.clone()
                     return
                 }
-                s.outcome = .Ready
-                let sessions: Vec<shared.SessionSummary> = [move made]
-                for x in s.sessions { sessions.push(x.clone()) }
-                s.sessions = sessions
+                s.shares = newest_first(made, s.shares)
+                s.tries = 0
                 s.picked = []
                 s.uploads = []
-                s.spoken = "Ready. On your reader, open ${s.reader_url}"
+                s.spoken = "Shared. The code is ${made.code}"
             }
         }
         .Delete => if ok {
             s.sessions = s.sessions.filter { x => x.id != about }
-            if s.sessions.is_empty() { s.outcome = .None }
+            s.shares = s.shares.filter { x => x.id != about }
+            if s.shares.is_empty() { s.address = "" }
         } else { s.notice = refusal(r) }
         .File => {
             s.adding = false
@@ -278,10 +328,14 @@ fn replied(mut s: State, r: shared.Reply) {
                     s.notice = UNREADABLE.clone()
                     return
                 }
-                s.outcome = .None
-            s.spoken = ""
-                s.uploads.push(move u)
+                if s.outside { s.uploads.push(move u) } else { s.send(shared.CreateSession { upload_ids: [u.id.clone()] }, "") }
             }
         }
     }
+}
+
+fn newest_first(first: shared.SessionSummary, rest: [shared.SessionSummary]) -> Vec<shared.SessionSummary> {
+    let all = [first.clone()]
+    for x in rest { all.push(x.clone()) }
+    all
 }

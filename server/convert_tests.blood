@@ -66,14 +66,14 @@ test "a Kobo gets a kepub and a Kindle a mobi, each made once" {
     provide { Bench, Downloads.Live, http.Client.Stub(shelf()) } {
         let id = put_book("Été.epub", ["a.html"])?
         provide { Exchange.Drop(conf()) } {
-            let list = text_of(ask("/join/$id", KOBO)?)
+            let list = text_of(ask("/join", KOBO)?)
             assert list.contains("href=\"/join/$id/0/%C3%89t%C3%A9.kepub.epub\"")
             for _ in 0..2 {
                 let r = ask("/join/$id/0/%C3%89t%C3%A9.kepub.epub", KOBO)?
                 assert r.status == 200 && text_of(r) == "made" && head_of(r, "Content-Type") == "application/epub+zip"
             }
             assert runs() == 1
-            let kindle = text_of(ask("/join/$id", KINDLE)?)
+            let kindle = text_of(ask("/join", KINDLE)?)
             assert kindle.contains("href=\"/join/$id/0/_t_.mobi\"") && !kindle.contains("May not open")
             let r = ask("/join/$id/0/_t_.mobi", KINDLE)?
             assert r.status == 200 && text_of(r) == "made" && head_of(r, "Content-Type") == "application/x-mobipocket-ebook"

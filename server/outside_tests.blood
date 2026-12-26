@@ -1,0 +1,92 @@
+namespace server
+
+/// Asks the server for outside.
+fn knock(target: str) -> http.TestRes needs { http.Exchange } fails { http.RouteConflict } {
+    http.TestServer.new()?.call(http.TestReq.get(target).host("four-random-words-here.trycloudflare.com").header("User-Agent", KINDLE))
+}
+
+fn share(ids: [u64]) -> Session needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, Turn } fails { SessionError, std.sys.IoError } {
+    create(conf(), bindery(), shared.CreateSession { book_ids: ids.to_vec(), outside: true })?
+}
+
+test "a sharing has a code that is easy to type" {
+    provide { Bench, http.Client.Stub(shelf()) } {
+        let a = share([1])?
+        let b = share([2])?
+        assert a.code.len() == 6 && b.code.len() == 6 && a.code != b.code
+        for x in std.bytes.of_str(a.code) { assert CODE_CHARS.contains(std.bytes.to_str([x])?) }
+        assert shared_as(conf(), " ${a.code.lower()} ") == .Some(a.clone())
+        for wrong in ["", "ABC", a.id, "${a.code}2"] { assert shared_as(conf(), wrong) == .None }
+        std.sys.Clock.Test.advance(std.time.seconds(86_400))
+        assert shared_as(conf(), a.code) == .None
+    }
+}
+
+test "home and outside don't show each other's books" {
+    provide { Bench, Downloads.Live, Guesses.Live, http.Client.Stub(shelf()) } {
+        let home = create(conf(), bindery(), books([1]))?
+        let out = share([4])?
+        assert at_home(conf()).map({ s => s.id.clone() }) == [home.id.clone()] && shares(conf()).map({ s => s.id.clone() }) == [out.id.clone()]
+        provide { Exchange.Drop(conf()) } {
+            assert !text_of(ask("/join", KINDLE)?).contains(out.id) && !text_of(ask("/join/changes", KINDLE)?).contains(out.id)
+            assert ask("/join/${out.id}/0/x.pdf", KINDLE)?.status == 404
+        }
+        provide { Exchange.Outside(conf()) } {
+            for target in ["/${home.id}", "/${home.id}/0/x.epub", "/new", "/join", "/health", "/new/api/books", "/new/api/sessions", "/join/${home.id}/0/x.epub", "/new/assets/host.js", "/join/changes"] {
+                let r = knock(target)?
+                assert r.status == 404 && !text_of(r).contains(home.id) && !text_of(r).contains(out.code)
+            }
+        }
+    }
+}
+
+test "a code leads to its books" {
+    provide { Bench, Downloads.Live, Guesses.Live, http.Client.Stub(shelf()) } {
+        let s = share([1, 4])?
+        provide { Exchange.Outside(conf()) } {
+            let door = knock("/")?
+            assert door.status == 200 && text_of(door).contains("Enter your code") && !text_of(door).contains(s.code) && !text_of(door).contains("<script")
+            let typed = knock("/?code=${s.code.lower()}")?
+            assert typed.status == 302 && head_of(typed, "Location") == "/${s.code}"
+            let page = text_of(knock("/${s.code}")?)
+            assert page.contains("2 books for you") && page.contains("Un") && page.contains("href=\"/${s.code}/1/x.pdf\"") && !page.contains(s.id)
+            let file = knock("/${s.code}/1/x.pdf")?
+            assert file.status == 200 && head_of(file, "Content-Disposition") == "attachment" && text_of(file).starts_with("PK-4-")
+            assert knock("/${s.code}/7/x.pdf")?.status == 404
+            let _ = remove(conf(), s.id)
+            let gone = knock("/${s.code}")?
+            assert gone.status == 404 && text_of(gone).contains("No books under this code")
+        }
+    }
+}
+
+test "guessing codes is cut off for the rest of the minute" {
+    provide { Bench, Downloads.Live, Guesses.Live, http.Client.Stub(shelf()) } {
+        let s = share([1])?
+        provide { Exchange.Outside(conf()) } {
+            for _ in 0..60u64 { assert knock("/AAAAAA")?.status == 404 }
+            assert knock("/${s.code}")?.status == 429
+            std.sys.Clock.Test.advance(std.time.seconds(60))
+            assert knock("/${s.code}")?.status == 200
+        }
+    }
+}
+
+test "the programs for outside get what they need and nothing more" {
+    let tunnel = command_of(conf(), .Tunnel, "/app/blood-drop")
+    let said = std.text.join(tunnel.args, " ")
+    assert said.starts_with("-c echo $$$$ > \"$$0\" && exec \"$$@\" /data/tunnel.pid cloudflared tunnel")
+    assert said.contains("--url http://127.0.0.1:3003 ") && said.ends_with("--metrics 127.0.0.1:3004")
+    assert tunnel.env == .Some(["PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/data"])
+    let server = command_of(conf(), .Server, "/app/blood-drop")
+    assert server.args.len() == 4 && server.args[1].contains("export BLOOD_DROP_OUTSIDE=1 BINDERY_API_KEY= && exec") && server.args[3] == "/app/blood-drop"
+}
+
+test "an address is given once the tunnel is connected" {
+    for (status, address) in [(200u16, "https://a-b.trycloudflare.com"), (503u16, "")] {
+        let cfg = http.ClientStubConfig.empty()
+            .with_route(http.StubRoute.text(.Get, .Exact { path: "/ready" }, status, "{}"))
+            .with_route(http.StubRoute.text(.Get, .Exact { path: "/quicktunnel" }, 200, "{\"hostname\":\"a-b.trycloudflare.com\"}"))
+        provide { http.Client.Stub(cfg) } { assert tunnel_address(conf()) == address }
+    }
+}

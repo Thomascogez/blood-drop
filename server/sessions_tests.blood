@@ -15,7 +15,7 @@ layer Bench = { std.sys.MemFs, std.sys.Clock.Test, Random.Counting, Turn.One, Pr
 const HOUR: u64 = 3_600
 
 fn conf() -> Config {
-    Config { bindery_url: "http://b", port: 1, data_dir: "/data", session_ttl_s: 24 * HOUR, max_books: 20, max_file: 100, max_total: 300, env_key: "", web_dir: "/web", kepubify: "kepubify", kindling: "kindling-cli" }
+    Config { bindery_url: "http://b", port: 1, data_dir: "/data", session_ttl_s: 24 * HOUR, max_books: 20, max_file: 100, max_total: 300, env_key: "", web_dir: "/web", cloudflared: "cloudflared", share_port: 3003, kepubify: "kepubify", kindling: "kindling-cli" }
 }
 
 fn bindery() -> Option<Bindery> { .Some(Bindery { url: "http://b", key: "k" }) }
@@ -52,7 +52,7 @@ test "chosen books become a session" {
         let s = create(conf(), bindery(), books([1, 2]))?
         assert s.id.len() == 32 && s.id != old.id
         assert s.created_at == 60
-        assert s.files == [SessionFile { id: "0", name: "Tome 1.epub", size: 65 }, SessionFile { id: "1", name: "Tome 1 (2).epub", size: 65 }]
+        assert s.files == [SessionFile { id: "0", name: "Tome 1.epub", size: 65, title: "Un", book: .Some(1) }, SessionFile { id: "1", name: "Tome 1 (2).epub", size: 65, title: "Deux", book: .Some(2) }]
         assert get(conf(), s.id) == .Some(s.clone())
         assert list(conf()).map({ x => x.id.clone() }) == [s.id.clone(), old.id.clone()]
         assert file_path(conf(), s, s.files[1]) == "/data/sessions/${s.id}/files/1.epub"

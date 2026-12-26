@@ -1,0 +1,128 @@
+/// A QR code for a link: version 5 (37 squares wide), the lowest error correction, always mask 0.
+namespace web
+
+pub const QR_SIDE: u64 = 37
+priv const DATA: u64 = 108
+priv const CHECK: u64 = 26
+/// The most a version 5 code holds, in bytes.
+priv const MOST: u64 = 106
+
+/// Multiplies in the field QR codes compute in, GF(256) with the polynomial 0x11D.
+fn times(a: u8, b: u8) -> u8 {
+    let x = a.to_u32()
+    let y = b.to_u32()
+    let out: u32 = 0
+    while y > 0 {
+        if y & 1 == 1 { out = out ^ x }
+        x = x << 1
+        if x & 0x100 != 0 { x = x ^ 0x11D }
+        y = y >> 1
+    }
+    out.to_u8()
+}
+
+/// The `CHECK` bytes that follow `data`: what is left after dividing it by the generator.
+fn checks(data: [u8]) -> Vec<u8> {
+    let generator = Vec.filled<u8>(CHECK, 0)
+    generator[CHECK - 1] = 1
+    let root: u8 = 1
+    for _ in 0..CHECK {
+        for j in 0..CHECK {
+            generator[j] = times(generator[j], root)
+            if j + 1 < CHECK { generator[j] = generator[j] ^ generator[j + 1] }
+        }
+        root = times(root, 2)
+    }
+    let rest = Vec.filled<u8>(CHECK, 0)
+    for b in data {
+        let lead = b ^ rest[0]
+        for j in 0..CHECK { rest[j] = (if j + 1 < CHECK { rest[j + 1] } else { 0u8 }) ^ times(generator[j], lead) }
+    }
+    rest
+}
+
+/// The bytes a code for `text` holds, checks included.
+fn codewords(text: str) -> Vec<u8> {
+    let bytes = std.bytes.of_str(text)
+    // Four bits say "bytes", eight how many, and four zeros end them, so all of it is half a byte off.
+    let out: Vec<u8> = []
+    let half: u32 = 4
+    let all: Vec<u8> = [bytes.len().to_u8()]
+    for b in bytes { all.push(b) }
+    all.push(0)
+    for b in all {
+        out.push(((half << 4) | (b.to_u32() >> 4)).to_u8())
+        half = b.to_u32() & 0xF
+    }
+    let fill: u8 = 0xEC
+    while out.len() < DATA {
+        out.push(fill)
+        fill = fill ^ 0xEC ^ 0x11
+    }
+    for b in checks(out) { out.push(b) }
+    out
+}
+
+/// The squares of the code for `text`, row by row, `true` where dark. Empty when `text` is too long.
+pub fn qr(text: str) -> Vec<bool> {
+    if text.len() > MOST { return [] }
+    let n = QR_SIDE
+    let dark = Vec.filled<bool>(n * n, false)
+    let fixed = Vec.filled<bool>(n * n, false)
+    // The three large squares with their white edge, and the small one.
+    for (top, left) in [(0u64, 0u64), (0u64, n - 7), (n - 7, 0u64)] {
+        for y in 0..9u64 { for x in 0..9u64 {
+            if top + y < 1 || left + x < 1 || top + y > n || left + x > n { continue }
+            let at = (top + y - 1) * n + left + x - 1
+            let edge = y == 0 || y == 8 || x == 0 || x == 8
+            let ring = (y == 2 || y == 6) && x >= 2 && x <= 6 || (x == 2 || x == 6) && y >= 2 && y <= 6
+            fixed[at] = true
+            dark[at] = !edge && !ring
+        } }
+    }
+    for y in 0..5u64 { for x in 0..5u64 {
+        let at = (28 + y) * n + 28 + x
+        fixed[at] = true
+        dark[at] = y == 0 || y == 4 || x == 0 || x == 4 || y == 2 && x == 2
+    } }
+    for i in 8..n - 8 {
+        for at in [6 * n + i, i * n + 6] {
+            fixed[at] = true
+            dark[at] = i % 2 == 0
+        }
+    }
+    // What says "lowest correction, mask 0", twice, and the square that is always dark.
+    let format: u32 = 0b111011111000100
+    for i in 0..15u64 {
+        let on = (format >> (14 - i).to_u32()) & 1 == 1
+        let one = if i < 6 { 8 * n + i } else if i == 6 { 8 * n + 7 } else if i == 7 { 8 * n + 8 } else if i == 8 { 7 * n + 8 } else { (14 - i) * n + 8 }
+        let two = if i < 7 { (n - 1 - i) * n + 8 } else { 8 * n + n - 15 + i }
+        for at in [one, two] {
+            fixed[at] = true
+            dark[at] = on
+        }
+    }
+    fixed[(n - 8) * n + 8] = true
+    dark[(n - 8) * n + 8] = true
+    // The bytes, bit by bit, up and down through pairs of columns from the right.
+    let bytes = codewords(text)
+    let bit: u64 = 0
+    let right = n - 1
+    let up = true
+    while true {
+        for k in 0..n {
+            let y = if up { n - 1 - k } else { k }
+            for x in [right, right - 1] {
+                let at = y * n + x
+                if fixed[at] { continue }
+                let on = bit < 8 * bytes.len() && (bytes[bit / 8].to_u32() >> (7 - bit % 8).to_u32()) & 1 == 1
+                dark[at] = on != ((x + y) % 2 == 0)
+                bit += 1
+            }
+        }
+        up = !up
+        if right < 3 { break }
+        right -= if right == 8 { 3 } else { 2 }
+    }
+    dark
+}

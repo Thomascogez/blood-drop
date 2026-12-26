@@ -78,12 +78,24 @@ fn cover_reply(c: Config, req: http.Request) -> http.Response needs { http.Clien
 }
 
 fn summary(s: Session, now: u64) -> shared.SessionSummary {
-    shared.SessionSummary { id: s.id.clone(), ago: ago(now.saturating_sub(s.created_at)), books: s.files.len() }
+    let books: Vec<u64> = []
+    for f in s.files { if f.book is .Some(id) { books.push(id) } }
+    shared.SessionSummary {
+        id: s.id.clone(), ago: ago(now.saturating_sub(s.created_at)), title: if s.files.is_empty() { "" } else { title_of(s.files[0]) }
+        files: s.files.len(), books, code: s.code.clone()
+    }
 }
 
 fn sessions_list_reply(c: Config) -> http.Response needs { std.sys.Clock, std.sys.Fs } {
     let now = now_s()
-    http.Response.json<Vec<shared.SessionSummary>>(200, list(c).map({ s => summary(s, now) }))
+    http.Response.json<Vec<shared.SessionSummary>>(200, at_home(c).map({ s => summary(s, now) }))
+}
+
+fn shares_reply(c: Config) -> http.Response needs { http.Client, std.sys.Clock, std.sys.Fs } {
+    let now = now_s()
+    let items = shares(c).map({ s => summary(s, now) })
+    let address = if items.is_empty() { "" } else { tunnel_address(c) }
+    http.Response.json<shared.Shares>(200, shared.Shares { address, items })
 }
 
 fn create_reply(c: Config, req: http.Request) -> http.Response needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, Turn } {
@@ -91,7 +103,7 @@ fn create_reply(c: Config, req: http.Request) -> http.Response needs { http.Clie
     try { http.Response.json<shared.SessionSummary>(201, summary(create(c, library_of(c), wanted)?, now_s())) } catch {
         std.sys.IoError { .. } => disk_problem()
         SessionError.Empty => problem(400, "Pick a book first.")
-        SessionError.TooManyBooks => problem(400, "A session holds up to ${c.max_books} books.")
+        SessionError.TooManyBooks => problem(400, "You can share up to ${c.max_books} books at once.")
         SessionError.Full => no_room()
         SessionError.Book { title, reason } => problem(409, "$title: $reason.")
         SessionError.UnknownUpload => problem(409, "An added file is gone. Add it again.")
@@ -99,7 +111,7 @@ fn create_reply(c: Config, req: http.Request) -> http.Response needs { http.Clie
     }
 }
 
-fn no_room() -> http.Response { problem(409, "There is no room left. Delete a session first.") }
+fn no_room() -> http.Response { problem(409, "There is no room left. Take a book off your reader first.") }
 
 /// Deleting a session that has already gone is fine.
 fn delete_reply(c: Config, req: http.Request) -> http.Response needs { std.sys.Fs } {

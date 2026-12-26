@@ -2,11 +2,10 @@
 // each dot as large as its place is light. No application logic: `picture` answers `render.js`.
 import { photo } from './bridge.js'
 
-const BONE = [232, 228, 217], RED = [232, 32, 62], INK = [14, 14, 13]
+const BONE = [232, 228, 217], INK = [14, 14, 13]
 const PITCH = 2 // CSS pixels between dots
-const PLAIN = 0x80000000, TEXTURE = 0xFFFFFF00 // as `web/view.blood` numbers its pictures
-const MAX_PRINTS = 160
-const PER_PAINT = 6
+const TEXTURE = 0xFFFFFF00 // as `web/view.blood` numbers its pictures
+const MAX_PRINTS = 60
 
 // `tone(u, v)` is how light the place is, 0 to 1, or below 0 where nothing is printed. With no
 // `ground` the gaps stay clear.
@@ -49,25 +48,6 @@ function print(w, h, scale, tone, ink, ground, dot = PITCH, shape = null) {
   return canvas
 }
 
-// The lightness of `image` anywhere on it, stretched so that every cover has black and white in it.
-function toneOf(image, w, h) {
-  const W = Math.max(8, Math.round(w / PITCH)), H = Math.max(8, Math.round(h / PITCH))
-  const c = document.createElement('canvas'); c.width = W; c.height = H
-  const ctx = c.getContext('2d', { willReadFrequently: true })
-  ctx.imageSmoothingQuality = 'high'
-  ctx.drawImage(image, 0, 0, W, H)
-  const px = ctx.getImageData(0, 0, W, H).data, L = new Float32Array(W * H)
-  for (let i = 0; i < L.length; i++) L[i] = (0.3 * px[i * 4] + 0.59 * px[i * 4 + 1] + 0.11 * px[i * 4 + 2]) / 255
-  const sorted = [...L].sort((a, b) => a - b)
-  const low = sorted[Math.floor(L.length * 0.02)], high = sorted[Math.floor(L.length * 0.98)]
-  const room = Math.max(high - low, 0.25)
-  return (u, v) => {
-    const x = Math.min(W - 1, Math.max(0, Math.floor(u * W))), y = Math.min(H - 1, Math.max(0, Math.floor(v * H)))
-    const t = Math.min(1, Math.max(0, (L[y * W + x] - low) / room))
-    return 0.07 + 0.88 * t * t * (1.6 - 0.6 * t)
-  }
-}
-
 const noise = (u, v) => { const n = Math.sin(u * 1271.7 + v * 3117.3) * 43758.5453; return n - Math.floor(n) }
 
 // The drop's outline, in a box 76 wide and 100 high: a round belly and two straight sides up to the tip.
@@ -88,8 +68,6 @@ function drop(u, v) {
 
 // Textures by number. Each gets the box's width and height too, in CSS pixels.
 const TEXTURES = {
-  // The red key: solid where its word stands, worn towards its lower edge.
-  1: (w, h) => print1(w, h, (u, v) => v < 0.66 ? 1 : 1.02 - (v - 0.66) * 2.3 + (noise(u, v) - 0.5) * 0.3, RED, [58, 8, 18]),
   // The reader's body: lit from above, with a bright rim, and open where its screen is.
   2: (w, h) => {
     const rim = Math.round(w * 0.055), chin = Math.round(h * 0.13)
@@ -116,8 +94,7 @@ const TEXTURES = {
       return 0.6 - 0.35 * v - 0.16 * u + (noise(u, v) - 0.5) * 0.12
     }, BONE, INK)
   },
-  // The drop, on black and on the reader's paper.
-  4: (w, h) => print1(w, h, drop, RED, [58, 8, 18], 1.5, dropShape),
+  // The drop, on the reader's paper.
   5: (w, h) => print1(w, h, (u, v) => 1.05 - 0.8 * drop(u, v), INK, null, w > 60 ? PITCH : 1.5, dropShape),
   // A shade rising from below: light on dark covers, dark on light ones.
   6: (w, h) => print1(w, h, (u, v) => Math.max(0, v - 0.35) * 0.75, BONE, null),
@@ -127,15 +104,6 @@ let scaleNow = 1
 const print1 = (w, h, tone, ink, ground, dot, shape) => print(w, h, scaleNow, tone, ink, ground, dot, shape)
 
 const prints = new Map() // "id:width:height" -> canvas, the least recently drawn first
-let asked = new Map() // sizes wanted in the last paint, to tell a moving picture from a still one
-let asking = new Map()
-let left = PER_PAINT
-let again = () => {}
-
-export function onPrinted(f) { again = f }
-
-export function beginPictures() { asked = asking; asking = new Map(); left = PER_PAINT }
-
 function keep(key, canvas) {
   prints.delete(key)
   prints.set(key, canvas)
@@ -143,23 +111,11 @@ function keep(key, canvas) {
   return canvas
 }
 
-// What to draw for picture `raw` in a box `w` by `h`, or null when there is nothing yet.
+// What to draw for picture `raw` in a box `w` by `h`: a book's cover, or null until it is loaded, or
+// one of the textures.
 export function picture(raw, w, h, scale) {
+  if (raw < TEXTURE) return photo(raw)
   scaleNow = Math.min(scale, 2)
-  const texture = raw >= TEXTURE
-  if (!texture && raw >= PLAIN) return photo(raw - PLAIN)
   const key = `${raw}:${Math.round(w)}:${Math.round(h)}:${scaleNow}`
-  const done = prints.get(key)
-  if (done) return keep(key, done)
-  if (texture) return keep(key, TEXTURES[raw - TEXTURE](w, h))
-  const image = photo(raw)
-  if (!image) return null
-  asking.set(key, true)
-  // While a cover flies its size changes with every frame, so an earlier print is stretched.
-  let near = null
-  for (const [k, c] of prints) if (k.startsWith(raw + ':') && (!near || c.width > near.width)) near = c
-  if (near && !asked.has(key)) { again(); return near }
-  if (left <= 0) { again(); return near }
-  left--
-  return keep(key, print(w, h, scaleNow, toneOf(image, w, h), BONE, INK))
+  return keep(key, prints.get(key) ?? TEXTURES[raw - TEXTURE](w, h))
 }

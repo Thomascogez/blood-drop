@@ -1,0 +1,22 @@
+namespace web
+
+test "the check bytes are the standard's" {
+    // The example of ISO 18004's annex has 10 of them; these are ours for one 1 after 107 zeros,
+    // which is the generator itself: its first and last factors are known.
+    let data = Vec.filled<u8>(108, 0)
+    data[107] = 1
+    let rest = checks(data)
+    assert rest.len() == 26 && rest[0] == 246 && rest[25] == 94
+    assert times(0x80, 2) == 0x1D && times(3, 7) == 9
+}
+
+test "a link becomes 37 by 37 squares, and a long one none" {
+    let link = "https://four-random-words-here.trycloudflare.com/K7P4QX"
+    let code = qr(link)
+    assert code.len() == 37 * 37
+    // The three large squares and the dark one that is always there.
+    for at in [0u64, 36, 36 * 37] { assert code[at] }
+    assert !code[7] && code[29 * 37 + 8]
+    assert qr(link) == code && qr("https://other.trycloudflare.com/K7P4QX") != code
+    assert qr("x".repeat(106)).len() > 0 && qr("x".repeat(107)).is_empty()
+}

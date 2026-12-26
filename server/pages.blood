@@ -1,55 +1,105 @@
-/// The pages an e-reader sees. Kobo's browser is as old as WebKit 538, so they are plain HTML: no
-/// script, and only styles it knows.
+/// The pages an e-reader sees. Kobo's browser is as old as WebKit 538, so they are plain HTML with
+/// only styles it knows, and work without their one small script.
 namespace server
 
-/// One page. Black on white, large text and tall links, for e-ink and fingers.
-fn page(title: str, body: html.Html) -> html.Html {
+/// Where a page's links lead: the page itself, and what comes before a file's own part.
+struct Door { home: str, files: str }
+
+/// One page. Black on white, large text and tall links, for e-ink and fingers. `state` is what its
+/// script compares to `/join/changes`; without one there is no script.
+fn page(title: str, state: Option<str>, body: html.Html) -> html.Html {
+    let now = state ?? ""
+    let live = html.when(state is .Some(_), { => html"<script src=\"/join/live.js\"></script>" })
     html"""
     <!DOCTYPE html>
-    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
     <title>$title</title>
     <style>
     body { margin: 0 auto; max-width: 640px; padding: 16px; font: 20px/1.4 sans-serif; color: #000; background: #fff; word-wrap: break-word }
     h1 { margin: 0 0 16px; font-size: 26px }
     ul { margin: 0 0 16px; padding: 0; list-style: none; border-top: 2px solid #000 }
-    li { border-bottom: 1px solid #000 }
+    li { padding: 14px 0 18px; border-bottom: 1px solid #000; font-weight: bold }
     a { display: block; padding: 12px 0; min-height: 28px; color: #000 }
-    li a { font-weight: bold; text-decoration: none }
+    a.get, button { display: block; box-sizing: border-box; width: 100%; margin: 10px 0 0; padding: 14px 0; border: 2px solid #000; background: #000; color: #fff; font: bold 22px/28px sans-serif; text-align: center; text-decoration: none }
+    input { box-sizing: border-box; width: 100%; padding: 12px; border: 2px solid #000; border-radius: 0; font: 28px/34px monospace; text-align: center; text-transform: uppercase }
     small { display: block; font-size: 18px; font-weight: normal }
     </style></head>
-    <body><h1>$title</h1>$body</body></html>
+    <body data-state="$now"><h1>$title</h1>$body$live</body></html>
     """
 }
 
-/// Every open session. `new_url` is where one is made.
-pub fn join_page(sessions: [Session], now: u64, new_url: str) -> html.Html {
-    let refresh = html"<a href=\"/join\">Refresh</a>"
-    if sessions.is_empty() {
-        return page("Blood Drop", html"<p>No open sessions. To send books here, open this address on your phone or computer:</p><p><b>$new_url</b></p>$refresh")
-    }
-    let rows = html.each(sessions, { s =>
-        let link = "/join/${s.id}"
-        html"<li><a href=\"$link\">${count_text(s.files.len())}<small>${ago(now.saturating_sub(s.created_at))}</small></a></li>"
-    })
-    page("Blood Drop", html"<ul>$rows</ul>$refresh")
+/// Tells one list of sendings from another.
+fn shown(sessions: [Session]) -> str {
+    let ids: Vec<str> = []
+    for s in sessions { ids.push(s.id.clone()) }
+    std.text.join(ids, " ")
 }
 
-/// The files of `s`, named and marked for `reader`.
-pub fn session_page(s: Session, reader: Reader) -> html.Html {
-    let rows = html.each(s.files, { f =>
-        let link = "/join/${s.id}/${f.id}/"
+/// Watches for changes and shows them. In the JavaScript of 2009, for old e-readers. A page that is
+/// reloaded while a book is on its way can lose it, so a press puts that off for a minute.
+pub const LIVE_JS: str = """
+(function () {
+  var state = document.body.getAttribute('data-state'), busy = 0, links = document.getElementsByTagName('a'), i
+  function now() { return new Date().getTime() }
+  function press() {
+    var a = this, text = a.innerHTML
+    busy = now() + 60000
+    a.innerHTML = 'Getting it ready'
+    setTimeout(function () { a.innerHTML = text }, 8000)
+  }
+  for (i = 0; i < links.length; i++) if (links[i].className === 'get') links[i].onclick = press
+  function look() {
+    var ask = new XMLHttpRequest()
+    ask.onreadystatechange = function () {
+      if (ask.readyState !== 4) return
+      if (ask.status === 200 && ask.responseText !== state && now() > busy) location.reload()
+      else setTimeout(look, 4000)
+    }
+    ask.open('GET', '/join/changes?' + now(), true)
+    ask.send(null)
+  }
+  setTimeout(look, 4000)
+})()
+"""
+
+/// A link to every file of `s`, named and marked for `reader`.
+fn files_of(s: Session, door: Door, reader: Reader, ago: str) -> html.Html {
+    html.each(s.files, { f =>
+        let link = "${door.files}/${f.id}/"
         let converted = target_for(reader, f.name) != .None
         std.url.encode_component(mut link, name_for(reader, f.name, converted))
         let ext = ext_of(f.name)
         let warning = html.when(!converted && !opens(reader, ext), { => html"<small>May not open on this reader</small>" })
-        html"<li><a href=\"$link\">${f.name}<small>${ext.upper()}, ${size_text(f.size)}</small>$warning</a></li>"
+        html"<li>${title_of(f)}<small>${ext.upper()}, ${size_text(f.size)}$ago</small>$warning<a class=\"get\" href=\"$link\">Download</a></li>"
     })
-    page(count_text(s.files.len()), html"<ul>$rows</ul><a href=\"/join\">All sessions</a>")
+}
+
+/// The one page to keep open on the reader at home: every book sent to it, newest first.
+pub fn reader_page(sessions: [Session], reader: Reader, now: u64) -> html.Html {
+    let state = shown(sessions)
+    let refresh = html"<a href=\"/join\">Refresh</a>"
+    if sessions.is_empty() {
+        return page("Blood Drop", .Some(state), html"<p>Nothing here yet.</p><p>On your phone or computer, open Blood Drop and press Send on a book. It appears here by itself.</p><p>Bookmark this page to find it again.</p>$refresh")
+    }
+    let rows = html.each(sessions, { s => files_of(s, Door { home: "/join", files: "/join/${s.id}" }, reader, ", ${ago(now.saturating_sub(s.created_at)).lower()}") })
+    page("Your books", .Some(state), html"<ul>$rows</ul>$refresh")
+}
+
+/// The page behind a shared link.
+pub fn share_page(s: Session, reader: Reader) -> html.Html {
+    let rows = files_of(s, Door { home: "/", files: "/${s.code}" }, reader, "")
+    page(if s.files.len() == 1 { "A book for you" } else { "${s.files.len()} books for you" }, .None, html"<ul>$rows</ul>")
+}
+
+/// Asks for the code of whoever came without one.
+pub fn code_page(wrong: bool) -> html.Html {
+    let said = html.when(wrong, { => html"<p>No books under this code. Check it, or ask for a new one.</p>" })
+    page("Enter your code", .None, html"$said<form action=\"/\" method=\"get\"><input name=\"code\" maxlength=\"6\" autocomplete=\"off\" autocapitalize=\"characters\" aria-label=\"Code\"><button type=\"submit\">Show the books</button></form>")
 }
 
 /// For a book whose copy for `reader` couldn't be made.
-pub fn unconverted_page(s: Session, f: SessionFile, reader: Reader, why: ConvertError) -> html.Html {
-    let link = "/join/${s.id}/${f.id}/"
+fn unconverted_page(f: SessionFile, door: Door, reader: Reader, why: ConvertError) -> html.Html {
+    let link = "${door.files}/${f.id}/"
     std.url.encode_component(mut link, name_for(reader, f.name, false))
     link.push("?original=1")
     let reason = match why {
@@ -58,11 +108,11 @@ pub fn unconverted_page(s: Session, f: SessionFile, reader: Reader, why: Convert
         .Failed => "Its file may be damaged or protected."
     }
     let warning = html.when(!opens(reader, ext_of(f.name)), { => html"<small>May not open on this reader</small>" })
-    page("Couldn't convert this book", html"<p>${f.name}</p><p>$reason</p><ul><li><a href=\"$link\">Download the original$warning</a></li></ul><a href=\"/join/${s.id}\">Back to the books</a>")
+    page("Couldn't convert this book", .None, html"<ul><li>${title_of(f)}<small>$reason</small>$warning<a class=\"get\" href=\"$link\">Download the original</a></li></ul><a href=\"${door.home}\">Back to the books</a>")
 }
 
-pub fn ended_page() -> html.Html {
-    page("This session has ended", html"<p>Its books are no longer here.</p><a href=\"/join\">See open sessions</a>")
+pub fn gone_page(home: str) -> html.Html {
+    page("This book is gone", .None, html"<p>Books stay for a day, or until they are taken off.</p><a href=\"$home\">See the books</a>")
 }
 
 /// The page that starts the library: Blood draws everything inside `surface`.
@@ -89,8 +139,6 @@ pub fn library_page() -> html.Html {
     <script type="module" src="/new/assets/host.js"></script></body></html>
     """
 }
-
-fn count_text(books: u64) -> str { if books == 1 { "1 book" } else { "$books books" } }
 
 /// How long ago, for sessions, which last a day. The server doesn't know the reader's time zone.
 fn ago(seconds: u64) -> str {

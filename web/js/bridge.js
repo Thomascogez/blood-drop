@@ -1,8 +1,6 @@
 // Carries the Blood page's requests to the server and its replies back, loads cover images, and
 // turns touch drags into scrolling. It holds no application logic.
 
-import { onPrinted } from './print.js'
-
 const CHANGE = { 'X-Blood-Drop': '1' }
 const MAX_COVERS = 200
 const MAX_LOADING = 6
@@ -49,7 +47,42 @@ export function photo(id) {
   return entry.ready ? entry.image : null
 }
 
+// Puts `text` on the clipboard. The page has no certificate at home, and browsers give the modern
+// way only to pages that have one.
+function copy(text) {
+  const area = document.createElement('textarea')
+  area.value = text
+  area.readOnly = true
+  area.style.cssText = 'position:fixed;left:0;top:0;opacity:0;font-size:16px'
+  document.body.append(area)
+  const before = document.activeElement
+  area.select()
+  area.setSelectionRange(0, text.length)
+  let done = false
+  try { done = document.execCommand('copy') } catch {}
+  area.remove()
+  before?.focus?.({ preventScroll: true })
+  return done
+}
+
+// E-readers don't know names in `.local`; the router's own names for the same machine work there.
+// This device asks the same router, so what it can reach, they can. Answers '' for no better name.
+const ENDINGS = ['lan', 'home', 'fritz.box', 'home.arpa', 'localdomain', 'internal']
+async function find(address) {
+  const url = new URL(address)
+  if (!url.hostname.endsWith('.local')) return ''
+  const name = url.hostname.slice(0, -'.local'.length), port = url.port ? `:${url.port}` : ''
+  const tries = ENDINGS.map(async end => {
+    const at = `${url.protocol}//${name}.${end}${port}`
+    await fetch(`${at}/health`, { mode: 'no-cors', signal: AbortSignal.timeout(4000) })
+    return at
+  })
+  return Promise.any(tries).catch(() => '')
+}
+
 async function run(call) {
+  if (call.method === 'COPY') return { id: call.id, status: copy(call.body) ? 200 : 403, body: '' }
+  if (call.method === 'FIND') return { id: call.id, status: 200, body: await find(call.body) }
   try {
     const res = await fetch(call.path, {
       method: call.method,
@@ -97,7 +130,6 @@ export function attach(ui, step, paint, say) {
     queued = true
     requestAnimationFrame(() => { queued = false; paint() })
   }
-  onPrinted(() => repaint())
   ui.deliver(JSON.stringify({ id: 0, status: 0, body: '' })) // the page is open
   return function pump() {
     for (let text = ui.poll(); text; text = ui.poll()) {
