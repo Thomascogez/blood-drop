@@ -19,8 +19,7 @@ Anyone on your network can open `/join` and download what is in the open session
 ## Run it
 
 ```sh
-docker build -t blood-drop .
-docker run -d -p 3002:3002 -v blood-drop:/data -e BINDERY_URL=http://bindery:8787 blood-drop
+docker run -d -p 3002:3002 -v blood-drop:/data -e BINDERY_URL=http://bindery:8787 ghcr.io/thomascogez/blood-drop:0.1.0
 ```
 
 Open `http://<your server>:3002`. The page asks once for Bindery's key, which is in Bindery under Settings > General > Security.
@@ -53,4 +52,4 @@ DATA_DIR=data BINDERY_URL=http://localhost:8787 dist/blood-drop
 
 `scripts/smoke.sh IMAGE` tries a built image from end to end, with a stand-in for Bindery.
 
-The Intel image was built and tried on an ARM Mac only. There, Docker's emulator takes more memory than the Kindle converter is allowed, so that step was skipped; the converter alone, without the limit, gave a valid file.
+Pushing a tag such as `v0.1.0` makes GitHub build the image on Intel and ARM machines, try both with that script, and publish them as `ghcr.io/thomascogez/blood-drop:0.1.0`.
