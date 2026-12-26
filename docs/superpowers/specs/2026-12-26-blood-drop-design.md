@@ -190,16 +190,18 @@ Code layout, exact JSON shapes, visual details, wording, and how background work
 
 ## Look
 
-Chosen by the user on 2026-12-26 from drawn variants: the spirit of a Teenage Engineering product, light and exact, with no pixels and no dot screen. No sound, nothing musical. It replaces a first version built around an LED dot screen. Reference: `docs/look.png`. The library page is always light.
+Chosen by the user on 2026-12-26: dark, like blood-lang.org, with the dotted look of old newspaper pictures its demos have, and simple square shapes in the spirit of Teenage Engineering. No pixel art, no LED screen, no sound, nothing musical. It keeps the arrangement of the light version before it. Reference: `docs/look.png`. The library page is always dark.
 
 The idea: the reader is drawn on the page, and it is the basket. Its screen shows what will be sent, then what is open, the way the reader's own pages do.
 
-- **Colours:** ground `#ececea`, panel `#dcdcd8`, ink `#161616`, quieter text `#5a5a58`, control borders `#858581`, one accent, blood red `#e4202c` (hover `#cf1722`, pressed `#b01019`), for the button and the drop only. Books without a cover get a flat yellow, blue, white, orange, black or grey one with their title.
-- **Type:** Helvetica where the device has it, otherwise Arial. No downloads. Labels are in lower case, sentences aren't. Words over 20 pt are set closer.
-- **Shape:** 1.5 pt ink lines for the reader, controls are pills, covers have square corners and a soft shadow. Nothing else has a shadow.
+- **Colours:** ground `#0c0c0b`, panel `#151513`, print and paper `#e8e4d9`, quieter text `#9c978b`, control borders `#716c62`. On the reader's paper, ink `#121211` and quieter `#57534a`. One accent, blood red `#e8203e`, for the button and the drop.
+- **Newspaper dots:** `web/js/print.js` prints pictures in rows of dots 2 pt apart, every other row shifted by half, each dot as large as its place is light. Covers, the reader's body, the drops, the lower edge of the red button and the cards of books without a cover are printed so. Contrast is stretched for each cover. Text is never dotted.
+- **Colour on demand:** a cover shows in its own colours under the mouse. A phone has no such state.
+- **Type:** the device's monospace for the name, labels, buttons, count and address. Helvetica, otherwise Arial, for titles, authors and sentences. No downloads. Labels are in lower case, sentences aren't.
+- **Shape:** every corner is square, borders are 1 pt, nothing has a shadow.
 - **Covers:** as many columns as fit, at least two, filling the width. Title on up to two lines, then the author. A picked book leaves a dashed outline with a drop in it. For screen readers each book is one switch named by title and author.
 - **Wide pages** (860 pt, or 640 pt when wider than high): the panel stands on the right, with the reader, a large count, "add a file" and the red button. Low windows get smaller words, and "add a file" moves to the top.
-- **Phones:** the panel lies under the covers, with the reader's top half, the count and a round button. It is low until something is picked or a session is open.
+- **Phones:** the panel lies under the covers, with the reader's top half, the count and a square button. It is low until something is picked or a session is open.
 - **Reader's screen:** picked books, newest first, then added files, then the address to open and the open sessions. Tapping a book's line takes it out. A session is deleted by its cross, pressed twice within 6 seconds. A title too long for its line takes two, in the author's place.
 - **Notices** stand by the button, except a refused key, which is explained at its field.
 - **Reader pages** stay black on white for e-ink, with the same rules and words, and no red.

@@ -1,5 +1,5 @@
 // Copied from Blood v0.0.23, pkg/ui/web/js (MIT). Changes for Blood Drop are marked `blood-drop:`.
-import { cover } from './bridge.js' // blood-drop
+import { picture, beginPictures } from './print.js' // blood-drop
 import {
   STRIDE, QUAD, QUAD_KIND, STROKE, STROKE_KIND, CAP_ROUND, CAP_DASH, RUN, CLIP, BINDING, FACE, ROLE,
   CTRL_OVERLAY, QUAD_OVERLAY, QUAD_CLIP_INDEX, QUAD_FIELD_MARK, QUAD_OVERLAY_BAND_SHIFT, QUAD_OVERLAY_BAND_MASK, RUN_BANDED, RUN_CLIP_INDEX, RUN_OVERLAY, NO_CLIP,
@@ -868,19 +868,24 @@ function buildStrokeBuckets(data, count, clipCount, part) {
 const IMAGE = Object.freeze({ rect: 0, clip: 16, tint: 48, id: 56, flags: 60 })
 const IMAGE_OVERLAY = 4
 const IMAGE_CLIP_INDEX = 32
-function images(ink, frame, scale) {
+// Pictures lie under the texts, except one on its way (`FLYING`), which passes over them.
+const FLYING = 0x40000000, TEXTURES_FROM = 0xFFFFFF00
+function images(ink, frame, scale, flying) {
   const count = validCount(frame.images, frame.imageCount, STRIDE.image)
   if (!count) return
   const clipCount = validCount(frame.clips, frame.clipCount, STRIDE.clip)
   const d = new DataView(frame.images.buffer, frame.images.byteOffset, count * STRIDE.image)
   ink.setTransform(scale, 0, 0, scale, 0, 0)
+  if (!flying) beginPictures()
   for (let p = 0; p < count * STRIDE.image; p += STRIDE.image) {
     const flags = d.getUint32(p + IMAGE.flags, true)
     if (flags & IMAGE_OVERLAY) continue
     const f = at => d.getFloat32(p + at, true)
     const [x, y, w, h] = [0, 4, 8, 12].map(o => f(IMAGE.rect + o))
     if (!(w > 0 && h > 0)) continue
-    const image = cover(d.getUint32(p + IMAGE.id, true))
+    const raw = d.getUint32(p + IMAGE.id, true), flies = raw < TEXTURES_FROM && (raw & FLYING) !== 0
+    if (flies !== flying) continue
+    const image = picture(flies ? raw - FLYING : raw, w, h, scale)
     if (!image) continue
     let bounds = [0, 4, 8, 12].map(o => f(IMAGE.clip + o)), radii = null
     if (flags & IMAGE_CLIP_INDEX) {
@@ -1186,7 +1191,9 @@ export async function renderer(back, fail, overlay = null) {
       const ovRuns = overlayInk ? scanRuns(frame.runs, true) : null
       const baseInterleave = needsInterleave(baseShapeCount, baseBandMax, baseRuns)
       const ovInterleave = needsInterleave(ovShapeCount, ovBandMax, ovRuns)
-      if (showShapes && showLabels && baseInterleave) {
+      // blood-drop: never mixes shapes and texts, so that pictures can go between them
+      const mixed = false
+      if (mixed && showShapes && showLabels && baseInterleave) {
         if (baseDirty) {
           ctx.setTransform(scale, 0, 0, scale, 0, 0)
           ctx.clearRect(0, 0, w, h)
@@ -1199,9 +1206,14 @@ export async function renderer(back, fail, overlay = null) {
       } else {
         drawShapes2dLayer(ctx, 'base', true)
         baseDirty = baseShapeCount > 0
-        if (baseInk) labels(baseInk, frame.runs, w, h, scale, 'base', true)
+        if (baseInk) { // blood-drop
+          baseInk.setTransform(scale, 0, 0, scale, 0, 0)
+          baseInk.clearRect(0, 0, w, h)
+          if (showShapes) images(baseInk, frame, scale, false)
+          labels(baseInk, frame.runs, w, h, scale, 'base', false)
+          if (showShapes) images(baseInk, frame, scale, true)
+        }
       }
-      if (baseInk && showShapes) images(baseInk, frame, scale) // blood-drop
       if (showShapes && showLabels && ovInterleave) {
         if (overlayDirty) {
           ovCtx.setTransform(scale, 0, 0, scale, 0, 0)
@@ -1275,7 +1287,7 @@ function paintRun(ink, r, scale) {
     }
     ink.font = (FACES[face] ?? FACES[0]).replace('{s}', String(size))
     ink.textAlign = ['left', 'center', 'right'][align] ?? 'left'
-    ink.letterSpacing = size > 20 ? `${(-0.035 * size).toFixed(2)}px` : '0px' // blood-drop: large words sit closer
+    ink.letterSpacing = size > 20 ? `${(-0.03 * size).toFixed(2)}px` : '0px' // blood-drop: large words sit closer
     ink.fillStyle = fill
     const tx = x + (align & 3) * w / 2
     const cy = Math.round((y + h / 2) * scale) / scale

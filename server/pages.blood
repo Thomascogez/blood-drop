@@ -70,16 +70,16 @@ pub fn library_page() -> html.Html {
     html"""
     <!DOCTYPE html>
     <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="theme-color" content="#ececea"><title>Blood Drop</title>
+    <meta name="theme-color" content="#0c0c0b"><title>Blood Drop</title>
     <style>
     html, body { margin: 0; height: 100% }
-    html { background: #ececea }
-    @media (max-width: 639px) { html { background: linear-gradient(#ececea 50%, #dcdcd8 50%) } }
+    html { background: #0c0c0b; color: #e8e4d9; color-scheme: dark }
+    @media (max-width: 639px) { html { background: linear-gradient(#0c0c0b 50%, #151513 50%) } }
     #surface { position: fixed; inset: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent }
     #surface canvas, #access, #access-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
-    :is(#access, #access-overlay) input { background: transparent; border: 0; border-radius: 22px; padding: 0 18px; font: 16px "Helvetica Neue", Helvetica, Arial, sans-serif; color: #161616; caret-color: #e4202c; box-sizing: border-box; outline-offset: -2px }
-    :is(#access, #access-overlay) button { background: none; border: 0; color: transparent }
-    :is(#access, #access-overlay):not(.pointer-focus) :focus-visible { outline: 2px solid #161616 !important; outline-offset: 2px !important }
+    :is(#access, #access-overlay) input { background: transparent; border: 0; border-radius: 0; padding: 0 14px; font: 16px ui-monospace, SFMono-Regular, Menlo, monospace; color: #e8e4d9; caret-color: #ff4d5e; box-sizing: border-box; outline-offset: -2px }
+    :is(#access, #access-overlay) button { background: none; border: 0; border-radius: 0 !important; color: transparent }
+    :is(#access, #access-overlay):not(.pointer-focus) :focus-visible { outline: 2px solid #e8e4d9 !important; outline-offset: 2px !important; box-shadow: 0 0 0 6px #0c0c0b }
     #surface:focus { outline: none }
     #error, noscript { position: relative; display: block; margin: 0; padding: 16px; font: 16px "Helvetica Neue", Helvetica, Arial, sans-serif }
     #error[hidden] { display: none }

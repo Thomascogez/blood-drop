@@ -33,7 +33,7 @@ Books go straight from the Bindery library to the reader. The reader needs no lo
 ## Brand Commitments
 
 - Name: Blood Drop. The mark is one plain red drop.
-- Chosen by the user on 2026-12-26: light, in the spirit of Teenage Engineering products. No pixels, no dot screen, no sound and nothing musical.
+- Chosen by the user on 2026-12-26: dark, like blood-lang.org, with the dots of old newspaper printing on pictures, and plain square shapes in the spirit of Teenage Engineering products. No pixel art, no LED screen, no sound and nothing musical.
 
 ## Product Principles
 

@@ -1,6 +1,8 @@
 // Carries the Blood page's requests to the server and its replies back, loads cover images, and
 // turns touch drags into scrolling. It holds no application logic.
 
+import { onPrinted } from './print.js'
+
 const CHANGE = { 'X-Blood-Drop': '1' }
 const MAX_COVERS = 200
 const MAX_LOADING = 6
@@ -29,7 +31,7 @@ function loadNext() {
 }
 
 // The image to draw for `id`, or null while it loads or when there is none.
-export function cover(id) {
+export function photo(id) {
   let entry = covers.get(id)
   if (entry) {
     covers.delete(id) // keep recently drawn covers last, so the oldest go first
@@ -95,6 +97,7 @@ export function attach(ui, step, paint, say) {
     queued = true
     requestAnimationFrame(() => { queued = false; paint() })
   }
+  onPrinted(() => repaint())
   ui.deliver(JSON.stringify({ id: 0, status: 0, body: '' })) // the page is open
   return function pump() {
     for (let text = ui.poll(); text; text = ui.poll()) {
