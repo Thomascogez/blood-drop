@@ -12,7 +12,7 @@ layer Ticker.Sweep(c: Config): http.Ticker needs { std.sys.Clock, std.sys.Fs } {
     }
 }
 
-pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.WorkerLimitExceeded } {
     let c = try { Config.load()? } catch {
         ConfigError { name, value } => {
             std.sys.Stdio.eprintln("$name can't be \"$value\".")
@@ -20,6 +20,8 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
             return
         }
     }
+    // Long enough for the largest file on a slow Wi-Fi, in either direction.
+    let web = http.Config { max_body: c.max_file, idle_ms: 600_000, read_progress_ms: 30_000, write_ms: 600_000 }
     let client = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
     provide { http.DnsLookup, std.tasks.PoolTasks, Turn.One, Downloads.Live } {
         provide { http.Client.Reactor(client), http.SseHub.None, WorkerHandler.Drop(c.clone()) } {
@@ -28,7 +30,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
             let stop = std.sys.Signals.open([.Int, .Term])?
             defer std.sys.SignalWatcher.close(move stop) ?? ()
             let (srv, handle) = http.BoundServer.bind(http.ServerConfig {
-                addr: http.ANY_ADDR, port: c.port, tick_ms: .Some(SWEEP_MS), config: http.Config { write_ms: 600_000 }
+                addr: http.ANY_ADDR, port: c.port, tick_ms: .Some(SWEEP_MS), config: web
             })?
             defer handle.release()
             sweep(c)

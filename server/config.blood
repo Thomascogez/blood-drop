@@ -11,6 +11,8 @@ pub struct Config {
     /// Bytes in one file, and in every session together.
     pub max_file: u64
     pub max_total: u64
+    /// `BINDERY_API_KEY`, or empty. It wins over the saved key.
+    pub env_key: str
 }
 
 @derive(Show)
@@ -30,6 +32,7 @@ pub fn Config.load() -> Config needs { std.sys.Env } fails { ConfigError } {
         max_books: number("MAX_BOOKS", 20, 1_000)?
         max_file: number("MAX_FILE_MB", 200, 1_048_576)? * MB
         max_total: number("MAX_TOTAL_MB", 2_048, 1_048_576)? * MB
+        env_key: setting("BINDERY_API_KEY", "")
     }
 }
 
@@ -49,10 +52,9 @@ fn number(name: str, usual: u64, most: u64) -> u64 needs { std.sys.Env } fails {
 
 fn key_path(c: Config) -> str { "${c.data_dir}/bindery-key" }
 
-/// The key for Bindery: `BINDERY_API_KEY` if set, or else the saved one.
-pub fn read_key(c: Config) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
-    let given = setting("BINDERY_API_KEY", "")
-    if !given.is_empty() { return .Some(given) }
+/// The key for Bindery, from the environment or else the saved one.
+pub fn read_key(c: Config) -> Option<str> needs { std.sys.Fs } {
+    if !c.env_key.is_empty() { return .Some(c.env_key.clone()) }
     let saved = (std.sys.Fs.read_text(key_path(c)) ?? "").trim()
     if saved.is_empty() { .None } else { .Some(saved) }
 }

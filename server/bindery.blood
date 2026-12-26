@@ -67,6 +67,9 @@ fn Bindery.json<T: std.Json>(b: Bindery, path: str) -> T needs { http.Client } f
     try { std.json.decode<T>(std.bytes.to_str(bytes)?)? } catch { _ => fail .Down }
 }
 
+/// Whether Bindery answers and takes the key.
+pub fn Bindery.check(b: Bindery) needs { http.Client } fails { BinderyError } { let _ = b.json<RawPage>("/api/v1/book?status=imported&limit=1")? }
+
 /// The imported books matching `query`, 50 at a time from `offset`. Books with only an audiobook
 /// are left out, so a page can hold fewer.
 pub fn Bindery.search(b: Bindery, query: str, offset: u64) -> shared.BookPage needs { http.Client } fails { BinderyError } {

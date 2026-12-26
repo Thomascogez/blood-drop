@@ -6,6 +6,17 @@ priv const HEALTH: u32 = 2
 priv const JOIN: u32 = 3
 priv const SESSION: u32 = 4
 priv const FILE: u32 = 5
+priv const STATUS: u32 = 6
+priv const KEY_SAVE: u32 = 7
+priv const BOOKS: u32 = 8
+priv const COVER: u32 = 9
+priv const SESSIONS: u32 = 10
+priv const CREATE: u32 = 11
+priv const DELETE: u32 = 12
+priv const UPLOAD: u32 = 13
+
+/// The largest body of any request but an added file.
+priv const SMALL_BODY: u64 = 65_536
 
 /// Up to this size a file is sent from memory with its length; a larger one goes in pieces.
 priv const WHOLE_FILE: u64 = 8_388_608
@@ -46,7 +57,21 @@ pub layer Exchange.Drop(move c: Config): http.Exchange needs { Downloads, http.C
         b.add_with_plan(.Get, "/join", JOIN, .Worker {})?
         b.add_with_plan(.Get, "/join/{session}", SESSION, .Worker {})?
         b.add_with_plan(.Get, "/join/{session}/{file}/{name}", FILE, .Worker {})?
+        b.add_with_plan(.Get, "/new/api/status", STATUS, .Worker {})?
+        b.add_with_plan(.Post, "/new/api/key", KEY_SAVE, .Worker { max_bytes: .Some(SMALL_BODY) })?
+        b.add_with_plan(.Get, "/new/api/books", BOOKS, .Worker {})?
+        b.add_with_plan(.Get, "/new/api/covers/{id}", COVER, .Worker {})?
+        b.add_with_plan(.Get, "/new/api/sessions", SESSIONS, .Worker {})?
+        b.add_with_plan(.Post, "/new/api/sessions", CREATE, .Worker { max_bytes: .Some(SMALL_BODY) })?
+        b.add_with_plan(.Delete, "/new/api/sessions/{id}", DELETE, .Worker { max_bytes: .Some(SMALL_BODY) })?
+        b.add_with_plan(.Post, "/new/api/uploads", UPLOAD, .Worker {})?
     }
+
+    /// Another site can make the user's browser send a request here, but not with this header.
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        if req.method() is .Get | .Head || req.header("X-Blood-Drop") == .Some("1") { .Proceed } else { .Reply(problem(403, "Reload the page and try again.")) }
+    }
+
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome { answer(c, meta, req) }
 
     fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
@@ -86,6 +111,14 @@ fn answer(c: Config, meta: http.RequestMeta, req: http.Request) -> http.Outcome
             .None => reply(ended_reply())
         }
         FILE => download(c, meta, req)
+        STATUS => reply(status_reply(c, req))
+        KEY_SAVE => reply(key_reply(c, req))
+        BOOKS => reply(books_reply(c, req))
+        COVER => .Reply(cover_reply(c, req))
+        SESSIONS => reply(sessions_list_reply(c))
+        CREATE => reply(create_reply(c, req))
+        DELETE => reply(delete_reply(c, req))
+        UPLOAD => reply(upload_reply(c, req))
         _ => reply(http.Response.status(meta.match_status))
     }
 }
@@ -123,7 +156,7 @@ fn send(meta: http.RequestMeta, req: http.Request, dir: str, name: str, kind: st
     }
     let head = try {
         http.ResponseHead.ok().with_content_type(kind)?.with_header("Content-Disposition", "attachment")?.with_header("Cache-Control", "no-store")?
-    } catch { _ => return reply(http.Response.status(500)) }
+    } catch { e => return reply(http.Response.status(http.Status.status(e))) }
     Downloads.start(meta.conn_id.raw(), "$dir/$name")
     .Pull { head }
 }

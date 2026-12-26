@@ -39,8 +39,8 @@ test "the environment's key wins over the saved one" {
         save_key(c, "saved")?
         assert read_key(c) == .Some("saved")
         std.sys.Env.Test.set("BINDERY_API_KEY", "from-env")
-        assert read_key(c) == .Some("from-env")
+        assert read_key(Config.load()?) == .Some("from-env")
         std.sys.Env.Test.set("BINDERY_API_KEY", "")
-        assert read_key(c) == .Some("saved")
+        assert read_key(Config.load()?) == .Some("saved")
     }
 }

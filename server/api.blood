@@ -1,0 +1,118 @@
+/// The private JSON API behind the library page, under `/new/api`.
+namespace server
+
+@derive(std.Json)
+struct NewKey { key: str = "" }
+
+/// A refusal the page shows as it is.
+fn problem(status: u16, message: str) -> http.Response { http.Response.json<shared.Problem>(status, shared.Problem { message: message.clone() }) }
+
+/// Bindery, once there is a key for it.
+fn library_of(c: Config) -> Option<Bindery> needs { std.sys.Fs } {
+    let key = read_key(c)?
+    .Some(Bindery { url: c.bindery_url.clone(), key })
+}
+
+fn bindery_problem(c: Config, e: BinderyError) -> http.Response {
+    match e {
+        .BadKey => problem(502, "Bindery refused the key.")
+        .Down | .TooLarge => problem(502, "Can't reach Bindery at ${c.bindery_url}")
+        .Missing => problem(404, "Bindery no longer has it.")
+    }
+}
+
+fn no_key() -> http.Response { problem(409, "Add your Bindery key first.") }
+
+fn unreadable() -> http.Response { problem(400, "The page sent something unreadable. Reload it.") }
+
+fn status_reply(c: Config, req: http.Request) -> http.Response needs { http.Client, std.sys.Fs } {
+    let bindery = if library_of(c) is .Some(b) {
+        try { b.check()?; "ok" } catch { e => if e == .BadKey { "bad_key" } else { "down" } }
+    } else { "no_key" }
+    http.Response.json<shared.Status>(200, shared.Status { bindery, reader_url: address(req) })
+}
+
+/// Tries the new key on Bindery, and keeps it only if it works.
+fn key_reply(c: Config, req: http.Request) -> http.Response needs { http.Client, std.sys.Fs } {
+    if !c.env_key.is_empty() { return problem(409, "The key comes from the BINDERY_API_KEY setting. Change it there.") }
+    let key = try { std.json.decode<NewKey>(std.bytes.to_str(req.body_bytes())?)?.key.trim().clone() } catch { std.Malformed { .. } | std.json.Bad { .. } => return unreadable() }
+    let refused = "Bindery refused this key"
+    if key.is_empty() || !printable(key) { return problem(400, refused) }
+    let b = Bindery { url: c.bindery_url.clone(), key }
+    try {
+        b.check()?
+        save_key(c, b.key)?
+        http.Response.no_content()
+    } catch {
+        std.sys.IoError { .. } => disk_problem()
+        e => if e == .BadKey { problem(400, refused) } else { bindery_problem(c, e) }
+    }
+}
+
+fn disk_problem() -> http.Response { problem(500, "The server can't write to its data folder.") }
+
+/// Whether `s` can be a header's value and nothing more.
+fn printable(s: str) -> bool {
+    for b in std.bytes.of_str(s) { if b < 0x21 || b > 0x7E { return false } }
+    true
+}
+
+fn books_reply(c: Config, req: http.Request) -> http.Response needs { http.Client, std.sys.Fs } {
+    let .Some(b) = library_of(c) else { return no_key() }
+    let offset = std.num.parse_u64(query(req, "offset")) ?? 0
+    try { http.Response.json<shared.BookPage>(200, b.search(query(req, "q"), offset)?) } catch { e => bindery_problem(c, e) }
+}
+
+/// The value of `name` in the address, or an empty one.
+fn query(req: http.Request, name: str) -> str { std.url.query_param(std.bytes.to_str(req.query()) ?? "", name) ?? "" }
+
+fn cover_reply(c: Config, req: http.Request) -> http.Response needs { http.Client, std.sys.Fs } {
+    let .Some(b) = library_of(c) else { return no_key() }
+    try {
+        let (kind, bytes) = b.cover(std.num.parse_u64(req.param(0) ?? "")?)?
+        http.Response.bytes(200, move bytes).with_header("Content-Type", kind).with_header("X-Content-Type-Options", "nosniff").with_header("Cache-Control", "private, max-age=86400")
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => problem(404, "There is no such book.")
+        e => bindery_problem(c, e)
+    }
+}
+
+fn summary(s: Session) -> shared.SessionSummary { shared.SessionSummary { id: s.id.clone(), created_at: s.created_at, books: s.files.len() } }
+
+fn sessions_list_reply(c: Config) -> http.Response needs { std.sys.Clock, std.sys.Fs } {
+    http.Response.json<Vec<shared.SessionSummary>>(200, list(c).map({ s => summary(s) }))
+}
+
+fn create_reply(c: Config, req: http.Request) -> http.Response needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, Turn } {
+    let wanted = try { std.json.decode<shared.CreateSession>(std.bytes.to_str(req.body_bytes())?)? } catch { std.Malformed { .. } | std.json.Bad { .. } => return unreadable() }
+    try { http.Response.json<shared.SessionSummary>(201, summary(create(c, library_of(c), wanted)?)) } catch {
+        std.sys.IoError { .. } => disk_problem()
+        SessionError.Empty => problem(400, "Pick a book first.")
+        SessionError.TooManyBooks => problem(400, "A session holds up to ${c.max_books} books.")
+        SessionError.Full => no_room()
+        SessionError.Book { title, reason } => problem(409, "$title: $reason.")
+        SessionError.UnknownUpload => problem(409, "An added file is gone. Add it again.")
+        SessionError.NoKey => no_key()
+    }
+}
+
+fn no_room() -> http.Response { problem(409, "There is no room left. Delete a session first.") }
+
+/// Deleting a session that has already gone is fine.
+fn delete_reply(c: Config, req: http.Request) -> http.Response needs { std.sys.Fs } {
+    let id = req.param(0) ?? ""
+    if remove(c, id) || read_session(c, id) is .None { http.Response.no_content() } else { disk_problem() }
+}
+
+/// The body is the file, and `X-File-Name` its name, percent-encoded.
+fn upload_reply(c: Config, req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Random, Turn } {
+    let name = ""
+    try { std.url.decode_segment(req.header("X-File-Name") ?? "", mut name)? } catch { std.Malformed { .. } => return unreadable() }
+    try { http.Response.json<shared.Upload>(201, hold_upload(c, name, req.body_bytes())?) } catch {
+        std.sys.IoError { .. } => disk_problem()
+        UploadError.Type => problem(415, "Add an EPUB, MOBI, AZW3, PDF, CBZ, CBR or TXT file.")
+        UploadError.Content => problem(415, "This file isn't what its name says.")
+        UploadError.TooLarge => problem(413, "This file is too large.")
+        UploadError.Full => no_room()
+    }
+}

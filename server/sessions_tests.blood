@@ -15,7 +15,7 @@ layer Bench = { std.sys.MemFs, std.sys.Clock.Test, Random.Counting, Turn.One }
 const HOUR: u64 = 3_600
 
 fn conf() -> Config {
-    Config { bindery_url: "http://b", port: 1, data_dir: "/data", session_ttl_s: 24 * HOUR, max_books: 20, max_file: 100, max_total: 300 }
+    Config { bindery_url: "http://b", port: 1, data_dir: "/data", session_ttl_s: 24 * HOUR, max_books: 20, max_file: 100, max_total: 300, env_key: "" }
 }
 
 fn bindery() -> Option<Bindery> { .Some(Bindery { url: "http://b", key: "k" }) }

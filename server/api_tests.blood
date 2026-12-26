@@ -1,0 +1,202 @@
+namespace server
+
+const KEY: str = "s3cret-k3y"
+
+fn call(method: http.Method, target: str, body: str) -> http.TestRes needs { http.Exchange } fails { http.RouteConflict } {
+    send_to(http.TestReq.new(method, target).header("X-Blood-Drop", "1").body_text(body))?
+}
+
+fn send_to(move req: http.TestReq) -> http.TestRes needs { http.Exchange } fails { http.RouteConflict } {
+    http.TestServer.new(http.Config { max_body: conf().max_file })?.call((move req).host("umbrel.local:3002"))
+}
+
+fn message_of(r: http.TestRes) -> str { try { std.json.decode<shared.Problem>(text_of(r))?.message } catch { std.json.Bad { .. } => text_of(r) } }
+
+/// [[conf]] with the key from the environment.
+fn keyed() -> Config {
+    let c = conf()
+    c.env_key = KEY
+    c
+}
+
+/// [[shelf]], which also lists its books and has book 5 with a cover.
+fn library() -> http.ClientStubConfig {
+    let list = r#"{"items":[{"id":1,"title":"Un","imageUrl":"/api/v1/images?url=x","ebookFilePath":"/a.epub","author":{"authorName":"A"}}],"total":1}"#
+    let cfg = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact { path: "/api/v1/book" }, 200, list))
+        .with_route(http.StubRoute.ok(.Get, .Exact { path: "/api/v1/images" }, 200, http.ClientHeaders.new(), PNG.to_vec()))
+        .with_route(http.StubRoute.text(.Get, .Exact { path: "/api/v1/book/5" }, 200, r#"{"id":5,"title":"Cinq","imageUrl":"/api/v1/images?url=x","ebookFilePath":"/a.epub"}"#))
+    for r in shelf().routes { cfg = cfg.with_route(r.clone()) }
+    cfg.with_default_reply(.Ok { status: 404 })
+}
+
+test "changes need the page's own header" {
+    provide { Bench, Downloads.Live, http.Client.Stub(library()) } {
+        let id = put_session(["a.epub"])?
+        provide { Exchange.Drop(conf()) } {
+            for (method, target) in [
+                (http.Method.Post, "/new/api/key"), (http.Method.Post, "/new/api/sessions"),
+                (http.Method.Post, "/new/api/uploads"), (http.Method.Delete, "/new/api/sessions/$id"),
+            ] {
+                let r = send_to(http.TestReq.new(method, target).header("X-File-Name", "a.txt").body_text("{\"key\":\"$KEY\",\"book_ids\":[1]}"))?
+                assert r.status == 403
+            }
+        }
+        assert get(conf(), id) != .None && list(conf()).len() == 1 && names_in("/data/uploads") == 0
+        assert read_key(conf()) == .None && http.ClientStubCtrl.request_count() == 0
+    }
+}
+
+test "the key is tried before it is kept" {
+    provide { Bench, Downloads.Live, http.Client.Stub(library()) } {
+        provide { Exchange.Drop(conf()) } {
+            assert text_of(call(.Get, "/new/api/status", "")?) == "{\"bindery\":\"no_key\",\"reader_url\":\"http://umbrel.local:3002\"}"
+            assert call(.Post, "/new/api/key", "{\"key\":\"  $KEY\\n\"}")?.status == 204
+            assert read_key(conf()) == .Some(KEY)
+            assert http.ClientStubCtrl.requests()[0].headers.get("X-Api-Key") == .Some(KEY)
+            assert text_of(call(.Get, "/new/api/status", "")?).contains("\"ok\"")
+        }
+    }
+    for (status, code, told) in [(401u16, 400u16, "Bindery refused this key"), (500u16, 502u16, "Can't reach Bindery at http://b")] {
+        provide { Bench, Downloads.Live, http.Client.Stub(answers(status, "")) } {
+            provide { Exchange.Drop(conf()) } {
+                let r = call(.Post, "/new/api/key", "{\"key\":\"$KEY\"}")?
+                assert r.status == code && message_of(r) == told
+                assert read_key(conf()) == .None
+                for body in ["", "{}", "{\"key\":\"\"}", "{\"key\":\"a\\nb\"}", "{\"key\":\"é\"}"] { assert call(.Post, "/new/api/key", body)?.status == 400 }
+                assert http.ClientStubCtrl.request_count() == 1
+            }
+        }
+    }
+}
+
+test "a key from the environment can't be replaced" {
+    provide { Bench, Downloads.Live, http.Client.Stub(answers(401, "")) } {
+        provide { Exchange.Drop(keyed()) } {
+            assert text_of(call(.Get, "/new/api/status", "")?).contains("\"bad_key\"")
+            let r = call(.Post, "/new/api/key", "{\"key\":\"other\"}")?
+            assert r.status == 409 && message_of(r) == "The key comes from the BINDERY_API_KEY setting. Change it there."
+        }
+    }
+}
+
+test "the library is listed, searched and shown" {
+    provide { Bench, Downloads.Live, http.Client.Stub(library()) } {
+        provide { Exchange.Drop(keyed()) } {
+            let r = call(.Get, "/new/api/books?q=%C3%A9t%26+a&offset=50", "")?
+            assert r.status == 200 && head_of(r, "Content-Type").starts_with("application/json")
+            assert std.json.decode<shared.BookPage>(text_of(r))?.items[0].title == "Un"
+            assert http.ClientStubCtrl.requests()[0].url == "http://b/api/v1/book?status=imported&limit=50&offset=50&search=%C3%A9t%26%20a"
+            assert call(.Get, "/new/api/books", "")?.status == 200
+            let cover = call(.Get, "/new/api/covers/5", "")?
+            assert cover.status == 200 && cover.body == PNG.to_vec() && head_of(cover, "Content-Type") == "image/png"
+            assert head_of(cover, "Cache-Control") == "private, max-age=86400" && head_of(cover, "X-Content-Type-Options") == "nosniff"
+            for gone in ["/new/api/covers/1", "/new/api/covers/99", "/new/api/covers/x"] { assert call(.Get, gone, "")?.status == 404 }
+        }
+    }
+}
+
+test "without Bindery the sessions still work" {
+    provide { Bench, Downloads.Live, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let id = put_session(["a.epub", "b.epub"])?
+        provide { Exchange.Drop(conf()) } {
+            let none = call(.Get, "/new/api/books", "")?
+            assert none.status == 409 && message_of(none) == "Add your Bindery key first."
+        }
+        provide { Exchange.Drop(keyed()) } {
+            let down = call(.Get, "/new/api/books", "")?
+            assert down.status == 502 && message_of(down) == "Can't reach Bindery at http://b"
+            assert text_of(call(.Get, "/new/api/status", "")?).contains("\"down\"")
+            assert text_of(call(.Get, "/new/api/sessions", "")?) == "[{\"id\":\"$id\",\"created_at\":0,\"books\":2}]"
+        }
+    }
+}
+
+test "a session is made, listed and deleted" {
+    provide { Bench, Downloads.Live, http.Client.Stub(library()) } {
+        provide { Exchange.Drop(keyed()) } {
+            let r = call(.Post, "/new/api/sessions", "{\"book_ids\":[1,2]}")?
+            assert r.status == 201
+            let made = std.json.decode<shared.SessionSummary>(text_of(r))?
+            assert made.books == 2 && get(conf(), made.id) != .None
+            assert call(.Delete, "/new/api/sessions/${made.id}", "")?.status == 204
+            assert list(conf()).is_empty()
+            assert call(.Delete, "/new/api/sessions/${made.id}", "")?.status == 204
+        }
+    }
+}
+
+test "a session that can't be made says why" {
+    provide { Bench, Downloads.Live, http.Client.Stub(library()) } {
+        provide { Exchange.Drop(conf()) } {
+            assert message_of(call(.Post, "/new/api/sessions", "{\"book_ids\":[1]}")?) == "Add your Bindery key first."
+        }
+        provide { Exchange.Drop(keyed()) } {
+            let many = std.text.repeat("1,", 20)
+            for (body, code, told) in [
+                ("{\"book_ids\":[1,3]}", 409u16, "Trois: Bindery no longer has its file."),
+                ("{}", 400u16, "Pick a book first."),
+                ("{\"book_ids\":[${many}1]}", 400u16, "A session holds up to 20 books."),
+                ("{\"book_ids\":[1,1,1,1,1]}", 409u16, "There is no room left. Delete a session first."),
+                ("{\"upload_ids\":[\"x\"]}", 409u16, "An added file is gone. Add it again."),
+                ("not json", 400u16, "The page sent something unreadable. Reload it."),
+            ] {
+                let r = call(.Post, "/new/api/sessions", body)?
+                assert r.status == code && message_of(r) == told
+            }
+        }
+        assert list(conf()).is_empty()
+    }
+}
+
+test "a file is added under its own name" {
+    provide { Bench, Downloads.Live, http.Client.Stub(library()) } {
+        provide { Exchange.Drop(conf()) } {
+            let req = http.TestReq.post("/new/api/uploads").header("X-Blood-Drop", "1").header("X-File-Name", "L%27%C3%89tranger+1.epub").body_text("PK!")
+            let r = send_to(move req)?
+            assert r.status == 201
+            let u = std.json.decode<shared.Upload>(text_of(r))?
+            assert u.name == "L'Étranger+1.epub"
+            assert std.sys.Fs.read_text("/data/uploads/${u.id}/name")? == "L'Étranger+1.epub"
+            for (name, body, code) in [("a.exe", "MZ", 415u16), ("a.epub", "<html>", 415u16), ("", "PK", 415u16), ("%ZZ.epub", "PK", 400u16)] {
+                let bad = http.TestReq.post("/new/api/uploads").header("X-Blood-Drop", "1").header("X-File-Name", name).body_text(body)
+                assert send_to(move bad)?.status == code
+            }
+            let big = http.TestReq.post("/new/api/uploads").header("X-Blood-Drop", "1").header("X-File-Name", "a.txt").body_bytes(Vec.filled<u8>(101, 65))
+            assert send_to(move big)?.status == 413
+        }
+        assert names_in("/data/uploads") == 1
+    }
+}
+
+test "any body but a file's is small" {
+    provide { Bench, Downloads.Live, http.Client.Stub(library()) } {
+        provide { Exchange.Drop(conf()) } {
+            for target in ["/new/api/key", "/new/api/sessions"] {
+                for (size, large) in [(65_536u64, false), (65_537u64, true)] {
+                    let req = http.TestReq.post(target).header("X-Blood-Drop", "1").body_bytes(Vec.filled<u8>(size, 32))
+                    let r = http.TestServer.new(http.Config { max_body: 1_000_000 })?.call((move req).host("a"))
+                    assert (r.status == 413) == large
+                }
+            }
+        }
+    }
+}
+
+test "no answer contains the key" {
+    for cfg in [library(), answers(401, KEY), answers(500, KEY)] {
+        provide { Bench, std.sys.Stdio.Capture, Downloads.Live, http.Client.Stub(cfg.clone()) } {
+            save_key(conf(), KEY)?
+            provide { Exchange.Drop(conf()) } {
+                for target in ["/", "/join", "/new", "/new/api/status", "/new/api/books", "/new/api/books?q=$KEY", "/new/api/sessions", "/new/api/covers/5", "/new/api/key"] {
+                    let r = call(.Get, target, "")?
+                    assert !text_of(r).contains(KEY)
+                    for (_, v) in r.headers { assert !v.contains(KEY) }
+                }
+                assert !text_of(call(.Post, "/new/api/key", "{\"key\":\"$KEY\"}")?).contains(KEY)
+                assert !text_of(call(.Post, "/new/api/sessions", "{\"book_ids\":[1]}")?).contains(KEY)
+            }
+            assert !std.sys.Stdio.Capture.stderr_text()?.contains(KEY)
+        }
+    }
+}
