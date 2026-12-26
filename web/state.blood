@@ -21,11 +21,9 @@ pub enum Msg {
     TakeOff(str)
     /// Asks first: the same sharing has to be named twice.
     Stop(str)
-    Spare(str)
     Copy(str)
-    /// The `n`th copy, or the `n`th landing, has been shown long enough.
-    Copied(u64)
-    Landed(u64)
+    /// The `n`th [[Flash]] has been shown long enough.
+    Fade(u64)
     AskShares
     Key(str)
     SaveKey
@@ -36,6 +34,9 @@ pub enum Msg {
 /// What a call was for.
 @derive(Eq, Copy)
 enum Purpose { Status, Books, Sessions, Shares, Find, Key, Send, Create, Delete, File, Copy }
+
+/// Something that shows for a while: `what` is empty when nothing does.
+struct Flash { what: str = "", n: u64 = 0 }
 
 struct Waiting { id: u64, purpose: Purpose, about: str }
 
@@ -73,14 +74,11 @@ pub struct State {
     /// Whether the next question about it is already planned.
     asking: bool = false
     /// The sharing that one more press stops.
-    doomed: str = ""
-    /// The link that was just copied, and how many were.
-    copied: str = ""
-    copies: u64 = 0
-    /// What just landed on the reader, how many did, and up to which one that is planned to end.
-    landed: str = ""
-    landings: u64 = 0
-    settling: u64 = 0
+    doomed: Flash = Flash {}
+    /// The link that was just copied, and what just landed on the reader.
+    copied: Flash = Flash {}
+    landed: Flash = Flash {}
+    flashes: u64 = 0
     /// One line: what just happened, or why it didn't.
     notice: str = ""
     /// Good news for a screen reader. The page shows it on the reader.
@@ -88,7 +86,8 @@ pub struct State {
 
     bindery: str = ""
     reader_url: str = ""
-    max_books: u64 = 20
+    max_books: u64 = std.u64.MAX
+    formats: Vec<str> = []
     key: str = ""
     saving: bool = false
 
@@ -96,9 +95,6 @@ pub struct State {
     waiting: Vec<Waiting> = []
     last_call: u64 = 0
 }
-
-@derive(std.Json)
-struct NewKey { key: str }
 
 fn State.count(s: State) -> u64 { s.picked.len() + s.uploads.len() }
 fn State.ready(s: State) -> bool { s.count() > 0 && !s.creating }
@@ -119,7 +115,7 @@ fn State.call(mut s: State, purpose: Purpose, move call: shared.Call, about: str
 }
 
 fn State.ask_books(mut s: State, offset: u64) {
-    let path = "/new/api/books?offset=$offset&q="
+    let path = "${shared.BOOKS_PATH}?offset=$offset&q="
     std.url.encode_component(mut path, s.query)
     s.call(.Books, shared.Call { method: "GET", path }, "$offset")
     s.asked = s.last_call
@@ -128,17 +124,27 @@ fn State.ask_books(mut s: State, offset: u64) {
 }
 
 fn State.ask_everything(mut s: State) {
-    s.call(.Status, shared.Call { method: "GET", path: "/new/api/status" }, "")
-    s.call(.Sessions, shared.Call { method: "GET", path: "/new/api/sessions" }, "")
+    s.call(.Status, shared.Call { method: "GET", path: shared.STATUS_PATH }, "")
+    s.call(.Sessions, shared.Call { method: "GET", path: shared.SESSIONS_PATH }, "")
     s.ask_shares()
     s.ask_books(0)
 }
 
-fn State.ask_shares(mut s: State) { s.call(.Shares, shared.Call { method: "GET", path: "/new/api/shares" }, "") }
+fn State.ask_shares(mut s: State) { s.call(.Shares, shared.Call { method: "GET", path: shared.SHARES_PATH }, "") }
 
-/// Sends `req` to the reader at home. `about` is the book it is, if it is one.
-fn State.send(mut s: State, req: shared.CreateSession, about: str) {
-    s.call(.Send, shared.Call { method: "POST", path: "/new/api/sessions", body: std.json.encode<shared.CreateSession>(req) }, about)
+/// Has the server make a session. For `.Send`, `about` is the book it is, if it is one.
+fn State.post(mut s: State, purpose: Purpose, req: shared.CreateSession, about: str) {
+    s.call(purpose, shared.Call { method: "POST", path: shared.SESSIONS_PATH, body: std.json.encode<shared.CreateSession>(req) }, about)
+}
+
+/// Ends one session: what is on the reader, or shared.
+fn State.delete(mut s: State, id: str) { s.call(.Delete, shared.Call { method: "DELETE", path: "${shared.SESSIONS_PATH}/$id" }, id) }
+
+/// Shows `what` for `ms` milliseconds, by what this returns.
+fn State.flash(mut s: State, mut cmds: ui.Cmds<Msg>, what: str, ms: i64) -> Flash {
+    s.flashes += 1
+    cmds.after(std.time.millis(ms), .Fade(s.flashes))
+    Flash { what: what.clone(), n: s.flashes }
 }
 
 /// Whether one more book fits. If not, the page says so.
@@ -150,6 +156,16 @@ fn State.has_room(mut s: State) -> bool {
 
 priv const UNREADABLE: str = "Something went wrong. Reload the page."
 
+struct Refused { why: str }
+
+/// What the server answered, or why it didn't.
+fn read<T: std.Json>(r: shared.Reply) -> T fails { Refused } {
+    if !done(r) { fail Refused { why: refusal(r) } }
+    try { std.json.decode<T>(r.body)? } catch { std.json.Bad { .. } => fail Refused { why: UNREADABLE.clone() } }
+}
+
+fn done(r: shared.Reply) -> bool { r.status >= 200 && r.status < 300 }
+
 /// Why the server refused, in its own words when it gave some.
 fn refusal(r: shared.Reply) -> str {
     if r.status == 0 { return "Blood Drop can't be reached." }
@@ -157,7 +173,19 @@ fn refusal(r: shared.Reply) -> str {
     try { std.json.decode<shared.Problem>(r.body)?.message } catch { std.json.Bad { .. } => UNREADABLE.clone() }
 }
 
+/// Whether somebody pressed something, which ends what was said about the last press.
+fn Msg.is_press(m: Msg) -> bool {
+    match m {
+        .Query(_) | .Search(_) | .More | .Window(_) | .Fade(_) | .AskShares | .Key(_) | .Replied(_) => false
+        _ => true
+    }
+}
+
 pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg.is_press() {
+        s.notice = ""
+        s.spoken = ""
+    }
     match msg {
         .Query(q) => {
             s.query = q
@@ -169,13 +197,8 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if s.next_offset is .Some(at) { s.ask_books(at) }
         }
         .Window(first) => s.first = first
-        .Side(outside) => {
-            s.outside = outside
-            s.notice = ""
-        }
+        .Side(outside) => s.outside = outside
         .Press(id) => {
-            s.notice = ""
-            s.spoken = ""
             let book: Option<shared.Book> = .None
             for b in s.books { if b.id == id { book = .Some(b.clone()) } }
             if s.outside {
@@ -184,51 +207,36 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             } else if !s.is_sending(id) && !s.on_reader(id) {
                 if book is .Some(b) {
                     s.sending.push(b.clone())
-                    s.send(shared.CreateSession { book_ids: [id] }, "$id")
+                    s.post(.Send, shared.CreateSession { book_ids: [id] }, "$id")
                 }
             }
         }
         .PickFile => if !s.adding {
-            s.notice = ""
             if !s.outside || s.has_room() {
                 s.adding = true
-                s.call(.File, shared.Call { method: "PICK_FILE", path: "/new/api/uploads" }, "")
+                s.call(.File, shared.Call { method: "PICK_FILE", path: shared.UPLOADS_PATH, body: std.text.join(s.formats.map({ f => ".$f" }), ",") }, "")
             }
         }
-        .DropUpload(id) => {
-            s.notice = ""
-            s.uploads = s.uploads.filter { u => u.id != id }
-        }
+        .DropUpload(id) => s.uploads = s.uploads.filter { u => u.id != id }
         .Create => if s.ready() {
             let req = shared.CreateSession { book_ids: s.picked.map({ b => b.id }), upload_ids: s.uploads.map({ u => u.id.clone() }), outside: true }
-            s.call(.Create, shared.Call { method: "POST", path: "/new/api/sessions", body: std.json.encode<shared.CreateSession>(req) }, "")
+            s.post(.Create, req, "")
             s.creating = true
-            s.notice = ""
-            s.spoken = ""
         }
-        .TakeOff(id) => {
-            s.notice = ""
-            s.call(.Delete, shared.Call { method: "DELETE", path: "/new/api/sessions/$id" }, id)
-        }
-        .Spare(id) => if s.doomed == id { s.doomed = "" }
-        .Stop(id) => if s.doomed != id {
-            s.doomed = id.clone()
-            cmds.after(std.time.millis(6000), .Spare(id))
-        } else {
-            s.doomed = ""
-            s.notice = ""
-            s.call(.Delete, shared.Call { method: "DELETE", path: "/new/api/sessions/$id" }, id)
+        .TakeOff(id) => s.delete(id)
+        .Stop(id) => if s.doomed.what == id {
+            s.doomed = Flash {}
+            s.delete(id)
+        } else { s.doomed = s.flash(mut cmds, id, 6_000) }
+        .Fade(n) => {
+            if s.doomed.n == n { s.doomed = Flash {} }
+            if s.copied.n == n { s.copied = Flash {} }
+            if s.landed.n == n { s.landed = Flash {} }
         }
         .Copy(link) => {
-            s.notice = ""
-            s.spoken = ""
             s.call(.Copy, shared.Call { method: "COPY", path: "", body: link.clone() }, link)
-            s.copied = ""
-            s.copies += 1
-            cmds.after(std.time.millis(2_200), .Copied(s.copies))
+            s.copied = Flash {}
         }
-        .Copied(n) => if n == s.copies { s.copied = "" }
-        .Landed(n) => if n == s.landings { s.landed = "" }
         .AskShares => {
             s.asking = false
             if !s.shares.is_empty() { s.ask_shares() }
@@ -236,15 +244,10 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Key(k) => s.key = k
         .SaveKey => if !s.saving && !s.key.is_empty() {
             s.saving = true
-            s.notice = ""
-            s.call(.Key, shared.Call { method: "POST", path: "/new/api/key", body: std.json.encode<NewKey>(NewKey { key: s.key.clone() }) }, "")
+            s.call(.Key, shared.Call { method: "POST", path: shared.KEY_PATH, body: std.json.encode<shared.NewKey>(shared.NewKey { key: s.key.clone() }) }, "")
         }
         .Retry => s.ask_everything()
-        .Replied(r) => if r.id == 0 { s.ask_everything() } else { replied(mut s, r) }
-    }
-    if s.landings != s.settling {
-        s.settling = s.landings
-        cmds.after(std.time.millis(1_200), .Landed(s.landings))
+        .Replied(r) => if r.id == 0 { s.ask_everything() } else { replied(mut s, mut cmds, r) }
     }
     // The way in opens a few seconds after the first sharing, and gets another address if it is lost.
     if !s.shares.is_empty() && !s.asking {
@@ -255,62 +258,46 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
 }
 
 /// Takes in the server's answer to one call.
-fn replied(mut s: State, r: shared.Reply) {
-    let purpose = Purpose.Status
-    let about = ""
-    let known = false
-    for w in s.waiting { if w.id == r.id {
-        purpose = w.purpose
-        about = w.about.clone()
-        known = true
-    } }
-    if !known { return }
+fn replied(mut s: State, mut cmds: ui.Cmds<Msg>, r: shared.Reply) {
+    let call: Option<Waiting> = .None
+    for w in s.waiting { if w.id == r.id { call = .Some(Waiting { id: w.id, purpose: w.purpose, about: w.about.clone() }) } }
+    let .Some(w) = call else { return }
     s.waiting = s.waiting.filter { w => w.id != r.id }
-    let ok = r.status >= 200 && r.status < 300
-    match purpose {
-        .Status => if ok {
-            // An unreadable status needs no word: the books' answer is unreadable too, and says so.
-            let st = std.json.decode<shared.Status>(r.body) ?? return
+    match w.purpose {
+        .Status => {
+            // A failure needs no word: the books' answer fails too, and says so.
+            let st = read<shared.Status>(r) ?? return
             s.bindery = st.bindery.clone()
             s.reader_url = st.reader_url.clone()
             s.max_books = st.max_books
+            s.formats = st.formats.clone()
             s.call(.Find, shared.Call { method: "FIND", path: "", body: st.reader_url.clone() }, "")
         }
-        .Find => if ok && !r.body.is_empty() { s.reader_url = r.body.clone() }
-        .Shares => if ok {
-            let now = std.json.decode<shared.Shares>(r.body) ?? return
+        .Find => if done(r) && !r.body.is_empty() { s.reader_url = r.body.clone() }
+        .Shares => {
+            let now = read<shared.Shares>(r) ?? return
             s.address = now.address.clone()
             s.tries = if s.address.is_empty() { s.tries + 1 } else { 0 }
             s.shares = now.items.clone()
         }
-        .Copy => if ok {
-            s.copied = about
+        .Copy => if done(r) {
+            s.copied = s.flash(mut cmds, w.about, 2_200)
             s.spoken = "Link copied"
         } else { s.notice = "Your browser doesn't allow copying here. Type the address, or scan the code." }
         .Send => {
-            s.sending = s.sending.filter { b => "${b.id}" != about }
-            if !ok { s.notice = refusal(r) } else {
-                let made = std.json.decode<shared.SessionSummary>(r.body) ?? {
-                    s.notice = UNREADABLE.clone()
-                    return
-                }
-                s.spoken = "${made.title} is on your reader's page"
-                s.landed = made.id.clone()
-                s.landings += 1
-                s.sessions = newest_first(made, s.sessions)
-            }
+            s.sending = s.sending.filter { b => "${b.id}" != w.about }
+            let made = try { read<shared.SessionSummary>(r)? } catch { Refused { why } => { s.notice = why; return } }
+            s.spoken = "${made.title} is on your reader's page"
+            s.landed = s.flash(mut cmds, made.id, 1_200)
+            s.sessions = newest_first(made, s.sessions)
         }
-        .Sessions => if ok { s.sessions = std.json.decode<Vec<shared.SessionSummary>>(r.body) ?? return }
+        .Sessions => s.sessions = read<Vec<shared.SessionSummary>>(r) ?? return
         .Books => {
             if r.id != s.asked { return }
             s.loading = false
-            s.trouble = if ok { "" } else { refusal(r) }
-            if !ok { return }
-            let page = std.json.decode<shared.BookPage>(r.body) ?? {
-                s.trouble = UNREADABLE.clone()
-                return
-            }
-            if about == "0" {
+            s.trouble = ""
+            let page = try { read<shared.BookPage>(r)? } catch { Refused { why } => { s.trouble = why; return } }
+            if w.about == "0" {
                 s.list += 1
                 s.first = 0
                 s.books = []
@@ -321,7 +308,7 @@ fn replied(mut s: State, r: shared.Reply) {
         }
         .Key => {
             s.saving = false
-            if ok {
+            if done(r) {
                 s.key = ""
                 s.bindery = ""
                 s.ask_everything()
@@ -329,32 +316,24 @@ fn replied(mut s: State, r: shared.Reply) {
         }
         .Create => {
             s.creating = false
-            if !ok { s.notice = refusal(r) } else {
-                let made = std.json.decode<shared.SessionSummary>(r.body) ?? {
-                    s.notice = UNREADABLE.clone()
-                    return
-                }
-                s.shares = newest_first(made, s.shares)
-                s.tries = 0
-                s.picked = []
-                s.uploads = []
-                s.spoken = "Shared. The code is ${made.code}"
-            }
+            let made = try { read<shared.SessionSummary>(r)? } catch { Refused { why } => { s.notice = why; return } }
+            s.shares = newest_first(made, s.shares)
+            s.tries = 0
+            s.picked = []
+            s.uploads = []
+            s.spoken = "Shared. The code is ${made.code}"
         }
-        .Delete => if ok {
-            s.sessions = s.sessions.filter { x => x.id != about }
-            s.shares = s.shares.filter { x => x.id != about }
+        .Delete => if done(r) {
+            s.sessions = s.sessions.filter { x => x.id != w.about }
+            s.shares = s.shares.filter { x => x.id != w.about }
             if s.shares.is_empty() { s.address = "" }
         } else { s.notice = refusal(r) }
         .File => {
             s.adding = false
-            if !ok { s.notice = refusal(r) } else if r.status == 201 {
-                let u = std.json.decode<shared.Upload>(r.body) ?? {
-                    s.notice = UNREADABLE.clone()
-                    return
-                }
-                if s.outside { s.uploads.push(move u) } else { s.send(shared.CreateSession { upload_ids: [u.id.clone()] }, "") }
-            }
+            // Nobody chose a file.
+            if r.status == 204 { return }
+            let u = try { read<shared.Upload>(r)? } catch { Refused { why } => { s.notice = why; return } }
+            if s.outside { s.uploads.push(move u) } else { s.post(.Send, shared.CreateSession { upload_ids: [u.id.clone()] }, "") }
         }
     }
 }

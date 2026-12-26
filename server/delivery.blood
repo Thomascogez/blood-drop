@@ -1,0 +1,102 @@
+/// Sending a session's files, converted for the reader that asks.
+namespace server
+
+/// Where a page's links lead: the page itself, and what comes before a file's own part.
+struct Door { home: str, files: str }
+
+fn home_door(s: Session) -> Door { Door { home: "/join", files: "/join/${s.id}" } }
+fn shared_door(s: Session) -> Door { Door { home: "/${s.code}", files: "/${s.code}" } }
+
+/// The address of `f` as it is `given`, by default or on demand.
+fn link_to(door: Door, f: SessionFile, given: Offer, original: bool) -> str {
+    let link = "${door.files}/${f.id}/"
+    std.url.encode_component(mut link, given.name)
+    if original { "$link?original=1" } else { link }
+}
+
+fn reader_of(req: http.Request) -> Option<Reader> { detect(req.header("User-Agent") ?? "") }
+
+/// Up to this size a file is sent from memory with its length; a larger one goes in pieces.
+priv const WHOLE_FILE: u64 = 8_388_608
+priv const PIECE: u64 = 32_768
+
+/// A file being sent in pieces, and how far it is.
+pub struct Download { pub path: str, pub at: u64 }
+
+/// The files being sent in pieces, by connection: a worker starts one, and the reactor reads it.
+pub shareable service Downloads {
+    fn start(conn: u64, path: str)
+    /// The next piece's path and place, which is then taken as sent.
+    fn next(conn: u64) -> Option<(str, u64)>
+    fn stop(conn: u64)
+    fn running() -> u64
+}
+
+pub layer Downloads.Live: Downloads {
+    let all: std.sync.Mutex<Map<u64, Download>> = std.sync.Mutex.new<Map<u64, Download>>(Map.new<u64, Download>())
+
+    fn start(conn: u64, path: str) { all.with { mut m => { let _ = m.insert(conn, Download { path: path.clone(), at: 0 }) } } }
+    fn next(conn: u64) -> Option<(str, u64)> {
+        all.with { mut m =>
+            let .Some(d) = m.remove(conn) else { return .None }
+            let piece = (d.path.clone(), d.at)
+            let _ = m.insert(conn, Download { path: d.path.clone(), at: d.at + PIECE })
+            .Some(piece)
+        }
+    }
+    fn stop(conn: u64) { all.with { mut m => { let _ = m.remove(conn) } } }
+    fn running() -> u64 { all.with { m => m.len() } }
+}
+
+fn next_piece(meta: http.RequestMeta, mut out: std.bytes.Bytes) -> http.PullStep needs { Downloads, std.sys.Fs } {
+    let .Some((path, at)) = Downloads.next(meta.conn_id.raw()) else { return .Abort }
+    // A session removed meanwhile cuts the download short, and the reader sees it fail.
+    try { if read_piece(path, at, mut out)? < PIECE { .Done } else { .More } } catch { std.sys.IoError { .. } => .Abort }
+}
+
+fn read_piece(path: str, at: u64, mut out: std.bytes.Bytes) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close(move fd) ?? ()
+    let got: u64 = 0
+    while got < PIECE {
+        let n = std.sys.Fs.read_at(fd, at + got, PIECE - got, mut out)?
+        if n == 0 { break }
+        got += n
+    }
+    got
+}
+
+fn gone_reply(home: str) -> http.Response { http.Response.html(404, gone_page(home)) }
+
+/// Sends the file of `s` that the address names, in the form the reader wants.
+fn download(c: Config, meta: http.RequestMeta, req: http.Request, s: Session, door: Door) -> http.Outcome
+    needs { Benches, Downloads, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let wanted = req.param(1) ?? ""
+    let reader = reader_of(req) ?? .Other
+    for f in s.files {
+        if f.id != wanted { continue }
+        let given = if query(req, "original") == "1" { as_it_is(reader, f.name) } else { offer(reader, f.name) }
+        let .Some(t) = given.target else { return send(meta, req, files_dir(c, s), disk_name(f), media_of(f.name)) }
+        try { let _ = convert(c, s, f, t)? } catch {
+            // It may have been deleted while its copy was being made.
+            e => return reply(if get(c, s.id) is .None { gone_reply(door.home) } else { http.Response.html(500, unconverted_page(f, door, reader, e)) })
+        }
+        let made = converted_name(f, t)
+        return send(meta, req, converted_dir(c, s), made, media_of(made))
+    }
+    reply(gone_reply(door.home))
+}
+
+/// Sends `dir/name` as an attachment. Kobo names a download after the last part of its address, so
+/// the header carries no name.
+fn send(meta: http.RequestMeta, req: http.Request, dir: str, name: str, media: str) -> http.Outcome needs { Downloads, std.sys.Fs } {
+    if size_of("$dir/$name") <= WHOLE_FILE {
+        let r = http.serve_file(std.path.OsPath.from_str(dir), name, req, http.FileOptions { max_buffered_bytes: WHOLE_FILE })
+        return reply((move r).with_header("Content-Type", media).with_header("Content-Disposition", "attachment"))
+    }
+    let head = try {
+        http.ResponseHead.ok().with_content_type(media)?.with_header("Content-Disposition", "attachment")?.with_header("Cache-Control", "no-store")?
+    } catch { e => return reply(http.Response.status(http.Status.status(e))) }
+    Downloads.start(meta.conn_id.raw(), "$dir/$name")
+    .Pull { head }
+}

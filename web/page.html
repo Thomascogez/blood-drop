@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c0c0b"><title>Blood Drop</title>
+<style>
+html, body { margin: 0; height: 100% }
+html { background: #0c0c0b; color: #e8e4d9; color-scheme: dark }
+@media (max-width: 639px) { html { background: linear-gradient(#0c0c0b 50%, #151513 50%) } }
+#surface { position: fixed; inset: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent }
+#surface canvas, #access, #access-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
+:is(#access, #access-overlay) input { background: transparent; border: 0; border-radius: 0; padding: 0 14px; font: 16px ui-monospace, SFMono-Regular, Menlo, monospace; color: #e8e4d9; caret-color: #ff4d5e; box-sizing: border-box; outline-offset: -2px }
+:is(#access, #access-overlay) button { background: none; border: 0; border-radius: 0 !important; color: transparent }
+:is(#access, #access-overlay):not(.pointer-focus) :focus-visible { outline: 2px solid #e8e4d9 !important; outline-offset: 2px !important; box-shadow: 0 0 0 6px #0c0c0b }
+#surface:focus { outline: none }
+#error, noscript { position: relative; display: block; margin: 0; padding: 16px; font: 16px "Helvetica Neue", Helvetica, Arial, sans-serif }
+#error[hidden] { display: none }
+#boot { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; color: #9c978b; pointer-events: none }
+#boot svg { width: 38px; fill: #e8203e; transform-origin: 50% 100%; animation: hop .8s cubic-bezier(.3, 0, .7, 1) infinite alternate }
+#error:not([hidden]) ~ #boot { display: none }
+@keyframes hop { from { transform: scale(1.12, .88) } to { transform: translateY(-16px) scale(.96, 1.04) } }
+@media (prefers-reduced-motion: reduce) { #boot svg { animation: none } }
+</style></head>
+<body><div id="surface" data-capture-scroll="true"><canvas id="back"></canvas><canvas id="labels"></canvas><div id="access"></div></div>
+<p id="error" role="alert" hidden></p><noscript>Blood Drop needs JavaScript here. An e-reader can use its own page at /join.</noscript>
+<div id="boot" aria-hidden="true"><svg viewBox="0 0 76 100"><path d="M38 1 6.400 40.500a38 38 0 1 0 63.200 0Z"/></svg>opening</div>
+<script type="module" src="/new/assets/host.js"></script></body></html>

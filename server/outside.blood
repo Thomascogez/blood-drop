@@ -32,9 +32,9 @@ pub layer Guesses.Live: Guesses {
 
 pub layer Exchange.Outside(move c: Config): http.Exchange needs { Benches, Downloads, Guesses, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        b.add_with_plan(.Get, "/", DOOR, .Worker { max_bytes: .Some(0) })?
-        b.add_with_plan(.Get, "/{code}", SHARED, .Worker { max_bytes: .Some(0) })?
-        b.add_with_plan(.Get, "/{code}/{file}/{name}", SHARED_FILE, .Worker { max_bytes: .Some(0) })?
+        add_page(mut b, "/", DOOR)?
+        add_page(mut b, "/{code}", SHARED)?
+        add_page(mut b, "/{code}/{file}/{name}", SHARED_FILE)?
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome { answer_outside(c, meta, req) }
     fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep { next_piece(meta, mut out) }
@@ -60,8 +60,8 @@ fn answer_outside(c: Config, meta: http.RequestMeta, req: http.Request) -> http.
     }
     match meta.route_id {
         DOOR => reply(http.Response.empty(302).with_header("Location", "/${s.code}"))
-        SHARED => reply(http.Response.html(200, share_page(s, detect(req.header("User-Agent") ?? "") ?? .Other)))
-        _ => download(c, meta, req, s, Door { home: "/${s.code}", files: "/${s.code}" })
+        SHARED => reply(http.Response.html(200, share_page(s, reader_of(req) ?? .Other)))
+        _ => download(c, meta, req, s, shared_door(s))
     }
 }
 
@@ -72,20 +72,10 @@ const OUTSIDE: str = "BLOOD_DROP_OUTSIDE"
 fn serve_outside(c: Config) needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError, http.WorkerLimitExceeded } {
     provide { Benches.Two, Downloads.Live, Guesses.Live } {
         provide { WorkerHandler.Outside(c.clone()), http.SseHub.None } {
-            let pool = http.WorkerPool.new(http.WorkerConfig { workers: 4 })?
-            defer pool.release()
-            let stop = std.sys.Signals.open([.Int, .Term])?
-            defer std.sys.SignalWatcher.close(move stop) ?? ()
-            let (srv, handle) = http.BoundServer.bind(http.ServerConfig {
+            let server = open_server(4, http.ServerConfig {
                 addr: http.LOOPBACK, port: c.share_port, config: http.Config { max_body: 0, idle_ms: 600_000, write_ms: 600_000 }
             })?
-            defer handle.release()
-            scope {
-                let workers = fork { pool.run() }
-                provide { http.WorkerLane.FromPool(pool), Exchange.Outside(c.clone()), http.PipeLane.None, http.Ticker.None } { srv.run_on_signals(stop) ?? () }
-                pool.close()
-                workers.join_ok()
-            }
+            provide { Exchange.Outside(c.clone()), http.Ticker.None } { let _ = run_server(move server) }
         }
     }
 }
@@ -167,11 +157,16 @@ fn command_of(c: Config, p: Program, itself: str) -> std.sys.Command {
 @derive(std.Json)
 struct QuickTunnel { hostname: str = "" }
 
+/// What `cloudflared` answers at `path`, if it is well.
+fn ask_tunnel(c: Config, path: str) -> Option<str> needs { http.Client } {
+    let (status, body) = open_url("http://127.0.0.1:${c.share_port + 1}$path", "", 60_000) ?? return .None
+    let told = read_all(move body, 65_536) ?? return .None
+    if status == 200 { .Some(std.bytes.to_str(told) ?? "") } else { .None }
+}
+
 /// The tunnel's public address once it is connected, or an empty one.
 fn tunnel_address(c: Config) -> str needs { http.Client } {
-    let at = Bindery { url: "http://127.0.0.1:${c.share_port + 1}", key: "" }
-    let ready: Option<Vec<u8>> = try at.read("${at.url}/ready", 65_536)
-    if ready is .None { return "" }
-    let told = at.json<QuickTunnel>("/quicktunnel") ?? QuickTunnel {}
+    let _ = ask_tunnel(c, "/ready") ?? return ""
+    let told = std.json.decode<QuickTunnel>(ask_tunnel(c, "/quicktunnel") ?? "") ?? QuickTunnel {}
     if told.hostname.is_empty() { "" } else { "https://${told.hostname}" }
 }

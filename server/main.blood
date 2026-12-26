@@ -27,42 +27,28 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.WorkerLimitEx
     // Long enough for the largest file on a slow Wi-Fi, in either direction.
     let web = http.Config { max_body: c.max_file, idle_ms: 600_000, read_progress_ms: 30_000, write_ms: 600_000 }
     let client = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
+    let broken = false
     provide { http.DnsLookup, std.tasks.PoolTasks, Turn.One, Benches.Two, Downloads.Live } {
         provide { http.Client.Reactor(client), http.SseHub.None, WorkerHandler.Drop(c.clone()) } {
-            let pool = http.WorkerPool.new(http.WorkerConfig { workers: 8 })?
-            defer pool.release()
-            let stop = std.sys.Signals.open([.Int, .Term])?
-            defer std.sys.SignalWatcher.close(move stop) ?? ()
-            let (srv, handle) = http.BoundServer.bind(http.ServerConfig {
-                addr: http.ANY_ADDR, port: c.port, tick_ms: .Some(SWEEP_MS), config: web
-            })?
-            defer handle.release()
-            let ending: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
+            let server = open_server(8, http.ServerConfig { addr: http.ANY_ADDR, port: c.port, tick_ms: .Some(SWEEP_MS), config: web })?
             sweep(c)
             clear_work(c)
             forget_programs(c)
             std.sys.Stdio.eprintln("Blood Drop listens on port ${c.port}.")
-            let broken = false
+            let ending: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
             scope {
-                let workers = fork { pool.run() }
                 let outside = fork { keep(c, ending, .Server) }
                 let tunnel = fork { keep(c, ending, .Tunnel) }
-                provide { http.WorkerLane.FromPool(pool), Ticker.Sweep(c) } {
-                    provide { Exchange.Drop(c.clone()), http.PipeLane.None } { 
-                        srv.run_on_signals(stop) ?? { broken = true }
-                    }
-                }
+                provide { Exchange.Drop(c.clone()), Ticker.Sweep(c) } { broken = !run_server(move server) }
                 ending.store(true, .Release)
-                pool.close()
-                workers.join_ok()
                 outside.join_ok()
                 tunnel.join_ok()
             }
-            // Docker starts it again only when it ends with an error.
-            if broken {
-                std.sys.Stdio.eprintln("The server stopped on an error.")
-                std.sys.Process.exit(1)
-            }
         }
+    }
+    // Docker starts it again only when it ends with an error.
+    if broken {
+        std.sys.Stdio.eprintln("The server stopped on an error.")
+        std.sys.Process.exit(1)
     }
 }

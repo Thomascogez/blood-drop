@@ -20,7 +20,6 @@ pub struct BookFile { pub title: str, pub name: str }
 priv const PAGE: u64 = 50
 priv const MAX_JSON: u64 = 16_777_216
 priv const MAX_COVER: u64 = 5_242_880
-priv const CHUNK: u64 = 262_144
 
 @derive(std.Json)
 struct RawAuthor { authorName: str = "" }
@@ -31,14 +30,12 @@ struct RawBook { id: u64, title: str = "", imageUrl: str = "", ebookFilePath: st
 @derive(std.Json)
 struct RawPage { items: Vec<RawBook>, total: u64 }
 
+fn of_fetch(e: FetchError) -> BinderyError { if e == .TooLarge { .TooLarge } else { .Down } }
+
 /// Opens `url`, which must be on Bindery: the key goes with it. An answer other than 200 is a
 /// failure, with its body closed.
 fn Bindery.open(b: Bindery, url: str, total_ms: u64) -> http.BodyHandle needs { http.Client } fails { BinderyError } {
-    let opened = try {
-        let req = http.ClientRequest.get(url).with_header("X-Api-Key", b.key)?.with_timeout(http.ClientTimeout { total_ms })
-        http.Client.open(req)?
-    } catch { _ => fail .Down }
-    let (status, _, body) = http.OpenedResponse.into_parts(move opened)
+    let (status, body) = try { open_url(url, b.key, total_ms)? } catch { e => fail of_fetch(e) }
     if status == 200 { return body }
     http.Client.close_body_quiet(move body)
     match status {
@@ -51,15 +48,7 @@ fn Bindery.open(b: Bindery, url: str, total_ms: u64) -> http.BodyHandle needs { 
 /// The whole answer at `url`, up to `max` bytes.
 fn Bindery.read(b: Bindery, url: str, max: u64) -> Vec<u8> needs { http.Client } fails { BinderyError } {
     let body = b.open(url, 60_000)?
-    defer http.Client.close_body_quiet(move body)
-    let out: Vec<u8> = []
-    while true {
-        let chunk = try { http.Client.read_body(mut body, CHUNK)? } catch { _ => fail .Down }
-        if chunk.data.len() > max - out.len() { fail .TooLarge }
-        for x in chunk.data { out.push(x) }
-        if chunk.done { break }
-    }
-    out
+    try { read_all(move body, max)? } catch { e => fail of_fetch(e) }
 }
 
 fn Bindery.json<T: std.Json>(b: Bindery, path: str) -> T needs { http.Client } fails { BinderyError } {
@@ -128,13 +117,6 @@ fn picture_kind(b: [u8]) -> Option<str> {
     else { .None }
 }
 
-/// Whether `b` has `want` at `at`.
-fn starts(b: [u8], at: u64, want: [u8]) -> bool {
-    if b.len() < at + want.len() { return false }
-    for i in 0..want.len() { if b[at + i] != want[i] { return false } }
-    true
-}
-
 /// Saves the book's file at `path` and returns its size. On any failure nothing stays there.
 pub fn Bindery.save(b: Bindery, id: u64, path: str, max: u64) -> u64 needs { http.Client, std.sys.Fs } fails { BinderyError, std.sys.IoError } {
     let body = b.open("${b.url}/api/v1/book/$id/file?format=ebook", 600_000)?
@@ -144,7 +126,7 @@ pub fn Bindery.save(b: Bindery, id: u64, path: str, max: u64) -> u64 needs { htt
     defer std.sys.Fs.close(move fd) ?? ()
     let total: u64 = 0
     while true {
-        let chunk = try { http.Client.read_body(mut body, CHUNK)? } catch { _ => fail BinderyError.Down }
+        let chunk = try { next_chunk(mut body)? } catch { e => fail of_fetch(e) }
         total += chunk.data.len()
         if total > max { fail BinderyError.TooLarge }
         std.sys.Fs.write_all(fd, chunk.data)?

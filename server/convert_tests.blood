@@ -55,13 +55,6 @@ fn runs() -> u64 needs { std.sys.Fs } {
     n
 }
 
-test "only EPUBs are converted, and only for Kobo and Kindle" {
-    for (reader, name, want) in [
-        (Reader.Kobo, "a.epub", Option<Target>.Some(.Kepub)), (Reader.Kindle, "A.EPUB", .Some(.Mobi)), (Reader.Kindle, "a.kepub.epub", .Some(.Mobi))
-        (Reader.Kobo, "a.kepub.epub", .None), (Reader.Tolino, "a.epub", .None), (Reader.Other, "a.epub", .None), (Reader.Kobo, "a.pdf", .None), (Reader.Kindle, "a.azw3", .None)
-    ] { assert target_for(reader, name) == want }
-}
-
 test "a Kobo gets a kepub and a Kindle a mobi, each made once" {
     provide { Bench, Downloads.Live, http.Client.Stub(shelf()) } {
         let id = put_book("Été.epub", ["a.html"])?

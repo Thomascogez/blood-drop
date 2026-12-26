@@ -2,9 +2,6 @@
 /// only styles it knows, and work without their one small script.
 namespace server
 
-/// Where a page's links lead: the page itself, and what comes before a file's own part.
-struct Door { home: str, files: str }
-
 /// One page. Black on white, large text and tall links, for e-ink and fingers. `state` is what its
 /// script compares to `/join/changes`; without one there is no script.
 fn page(title: str, state: Option<str>, body: html.Html) -> html.Html {
@@ -62,15 +59,17 @@ pub const LIVE_JS: str = """
 })()
 """
 
-/// A link to every file of `s`, named and marked for `reader`.
+/// One file, with what is said `under` its title, and a button to get it.
+fn row(f: SessionFile, under: str, given: Offer, link: str, press: str) -> html.Html {
+    let warning = html.when(!given.opens, { => html"<small>May not open on this reader</small>" })
+    html"<li>${title_of(f)}<small>$under</small>$warning<a class=\"get\" href=\"$link\">$press</a></li>"
+}
+
+/// Every file of `s`, as `reader` gets it.
 fn files_of(s: Session, door: Door, reader: Reader, ago: str) -> html.Html {
     html.each(s.files, { f =>
-        let link = "${door.files}/${f.id}/"
-        let converted = target_for(reader, f.name) != .None
-        std.url.encode_component(mut link, name_for(reader, f.name, converted))
-        let ext = ext_of(f.name)
-        let warning = html.when(!converted && !opens(reader, ext), { => html"<small>May not open on this reader</small>" })
-        html"<li>${title_of(f)}<small>${ext.upper()}, ${size_text(f.size)}$ago</small>$warning<a class=\"get\" href=\"$link\">Download</a></li>"
+        let given = offer(reader, f.name)
+        row(f, "${ext_of(f.name).upper()}, ${size_text(f.size)}$ago", given, link_to(door, f, given, false), "Download")
     })
 }
 
@@ -81,13 +80,13 @@ pub fn reader_page(sessions: [Session], reader: Reader, now: u64) -> html.Html {
     if sessions.is_empty() {
         return page("Blood Drop", .Some(state), html"<p>Nothing here yet.</p><p>On your phone or computer, open Blood Drop and press Send on a book. It appears here by itself.</p><p>Bookmark this page to find it again.</p>$refresh")
     }
-    let rows = html.each(sessions, { s => files_of(s, Door { home: "/join", files: "/join/${s.id}" }, reader, ", ${ago(now.saturating_sub(s.created_at)).lower()}") })
+    let rows = html.each(sessions, { s => files_of(s, home_door(s), reader, ", ${ago(now.saturating_sub(s.created_at)).lower()}") })
     page("Your books", .Some(state), html"<ul>$rows</ul>$refresh")
 }
 
 /// The page behind a shared link.
 pub fn share_page(s: Session, reader: Reader) -> html.Html {
-    let rows = files_of(s, Door { home: "/", files: "/${s.code}" }, reader, "")
+    let rows = files_of(s, shared_door(s), reader, "")
     page(if s.files.len() == 1 { "A book for you" } else { "${s.files.len()} books for you" }, .None, html"<ul>$rows</ul>")
 }
 
@@ -99,65 +98,16 @@ pub fn code_page(wrong: bool) -> html.Html {
 
 /// For a book whose copy for `reader` couldn't be made.
 fn unconverted_page(f: SessionFile, door: Door, reader: Reader, why: ConvertError) -> html.Html {
-    let link = "${door.files}/${f.id}/"
-    std.url.encode_component(mut link, name_for(reader, f.name, false))
-    link.push("?original=1")
     let reason = match why {
         .TooLarge => "It is too large."
         .TimedOut => "It took too long."
         .Failed => "Its file may be damaged or protected."
     }
-    let warning = html.when(!opens(reader, ext_of(f.name)), { => html"<small>May not open on this reader</small>" })
-    page("Couldn't convert this book", .None, html"<ul><li>${title_of(f)}<small>$reason</small>$warning<a class=\"get\" href=\"$link\">Download the original</a></li></ul><a href=\"${door.home}\">Back to the books</a>")
+    let given = as_it_is(reader, f.name)
+    let line = row(f, reason, given, link_to(door, f, given, true), "Download the original")
+    page("Couldn't convert this book", .None, html"<ul>$line</ul><a href=\"${door.home}\">Back to the books</a>")
 }
 
 pub fn gone_page(home: str) -> html.Html {
     page("This book is gone", .None, html"<p>Books stay for a day, or until they are taken off.</p><a href=\"$home\">See the books</a>")
-}
-
-/// The page that starts the library: Blood draws everything inside `surface`.
-pub fn library_page() -> html.Html {
-    html"""
-    <!DOCTYPE html>
-    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="theme-color" content="#0c0c0b"><title>Blood Drop</title>
-    <style>
-    html, body { margin: 0; height: 100% }
-    html { background: #0c0c0b; color: #e8e4d9; color-scheme: dark }
-    @media (max-width: 639px) { html { background: linear-gradient(#0c0c0b 50%, #151513 50%) } }
-    #surface { position: fixed; inset: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent }
-    #surface canvas, #access, #access-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
-    :is(#access, #access-overlay) input { background: transparent; border: 0; border-radius: 0; padding: 0 14px; font: 16px ui-monospace, SFMono-Regular, Menlo, monospace; color: #e8e4d9; caret-color: #ff4d5e; box-sizing: border-box; outline-offset: -2px }
-    :is(#access, #access-overlay) button { background: none; border: 0; border-radius: 0 !important; color: transparent }
-    :is(#access, #access-overlay):not(.pointer-focus) :focus-visible { outline: 2px solid #e8e4d9 !important; outline-offset: 2px !important; box-shadow: 0 0 0 6px #0c0c0b }
-    #surface:focus { outline: none }
-    #error, noscript { position: relative; display: block; margin: 0; padding: 16px; font: 16px "Helvetica Neue", Helvetica, Arial, sans-serif }
-    #error[hidden] { display: none }
-    #boot { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; color: #9c978b; pointer-events: none }
-    #boot svg { width: 38px; fill: #e8203e; transform-origin: 50% 100%; animation: hop .8s cubic-bezier(.3, 0, .7, 1) infinite alternate }
-    #error:not([hidden]) ~ #boot { display: none }
-    @keyframes hop { from { transform: scale(1.12, .88) } to { transform: translateY(-16px) scale(.96, 1.04) } }
-    @media (prefers-reduced-motion: reduce) { #boot svg { animation: none } }
-    </style></head>
-    <body><div id="surface" data-capture-scroll="true"><canvas id="back"></canvas><canvas id="labels"></canvas><div id="access"></div></div>
-    <p id="error" role="alert" hidden></p><noscript>Blood Drop needs JavaScript here. An e-reader can use its own page at /join.</noscript>
-    <div id="boot" aria-hidden="true"><svg viewBox="0 0 76 100"><path d="M38 1 6.400 40.500a38 38 0 1 0 63.200 0Z"/></svg>opening</div>
-    <script type="module" src="/new/assets/host.js"></script></body></html>
-    """
-}
-
-/// How long ago, for sessions, which last a day. The server doesn't know the reader's time zone.
-fn ago(seconds: u64) -> str {
-    if seconds < 60 { "Just now" }
-    else if seconds < 120 { "1 minute ago" }
-    else if seconds < 3_600 { "${seconds / 60} minutes ago" }
-    else if seconds < 7_200 { "1 hour ago" }
-    else { "${seconds / 3_600} hours ago" }
-}
-
-/// Whole KB, rounded up, or MB with one decimal.
-fn size_text(bytes: u64) -> str {
-    if bytes < 1_048_576 { return "${if bytes == 0 { 1 } else { (bytes + 1_023) / 1_024 }} KB" }
-    let tenths = bytes * 10 / 1_048_576
-    "${tenths / 10}.${tenths % 10} MB"
 }

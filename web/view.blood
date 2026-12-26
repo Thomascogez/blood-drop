@@ -518,7 +518,7 @@ fn home_page(s: State, mut v: ui.View<Msg>, room: f32, h: f32) {
         let title = name_of(x)
         v.stack("at-${x.id}", ui.Box { h: .Fixed { pt: 62.0 } }) { mut v =>
             entry(mut v, on_paper(), "line", room, book_of(s, x), Words { title: title.clone(), under: x.ago.clone(), spoken: "Take $title off your reader" }, Cross { msg: .Some(.TakeOff(x.id.clone())), sure: false })
-            if s.landed == x.id {
+            if s.landed.what == x.id {
                 v.col("fall", ui.Box { h: .Fill }) { mut v =>
                     v.decorative()
                     picture(mut v, "drop", room, 62.0, LANDING)
@@ -570,7 +570,7 @@ fn outside_page(s: State, mut v: ui.View<Msg>, room: f32, h: f32) {
     }
     for i in 0..s.shares.len() {
         let x = s.shares[i]
-        let sure = s.doomed == x.id
+        let sure = s.doomed.what == x.id
         let title = name_of(x)
         v.col("share-${x.id}", ui.Box {}) { mut v =>
             if i == 0 { picture(mut v, "scene", room, scene_height(room), if s.address.is_empty() { DIG } else { OUT }) }
@@ -598,7 +598,7 @@ fn outside_page(s: State, mut v: ui.View<Msg>, room: f32, h: f32) {
 /// The address of `x`, all of it a button that copies it, and with `code` what to scan or type.
 fn share_link(s: State, x: shared.SessionSummary, code: bool, mut v: ui.View<Msg>, room: f32) {
     let link = s.link(x)
-    let copied = s.copied == link
+    let copied = s.copied.what == link
     v.stack("copy", ui.Box { h: .Fixed { pt: 66.0 } }) { mut v =>
         let st = v.style(ui.Style { bg: .Some(black()), hover_bg: .Some(hue(0x1d1c1a)), pressed_bg: .Some(hue(0x2a2925)), border_w: 1.0, border: .Some(if copied { red() } else { edge() }), color: .Some(none()) })
         v.button_box("hit", if copied { "Copied" } else { "Copy the link to ${name_of(x)}" }, .Fill, .Fill, st, .Copy(link.clone()))

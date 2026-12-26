@@ -106,11 +106,11 @@ async function run(call) {
   }
 }
 
-function pickFile() {
+function pickFile(kinds) {
   return new Promise(resolve => {
     const input = document.createElement('input')
     input.type = 'file'
-    input.accept = '.epub,.mobi,.azw3,.pdf,.cbz,.cbr,.txt'
+    input.accept = kinds
     input.onchange = () => resolve(input.files[0] ?? null)
     input.oncancel = () => resolve(null)
     input.click()
@@ -118,7 +118,7 @@ function pickFile() {
 }
 
 async function upload(call) {
-  const file = await pickFile()
+  const file = await pickFile(call.body)
   if (!file) return { id: call.id, status: 204, body: '' }
   try {
     const res = await fetch(call.path, {

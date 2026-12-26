@@ -1,0 +1,30 @@
+/// Running a web server until the program is told to stop.
+namespace server
+
+struct Server { pool: http.WorkerPool, stop: std.sys.SignalWatcher, listener: http.BoundServer, handle: http.ServerHandle }
+
+/// Takes the port. Whoever connects waits until the server runs.
+fn open_server(workers: u64, move config: http.ServerConfig) -> Server needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError, http.WorkerLimitExceeded } {
+    let pool = http.WorkerPool.new(http.WorkerConfig { workers })?
+    errdefer pool.release()
+    let stop = std.sys.Signals.open([.Int, .Term])?
+    errdefer std.sys.SignalWatcher.close(move stop) ?? ()
+    let (listener, handle) = http.BoundServer.bind(move config)?
+    Server { pool, stop, listener, handle }
+}
+
+/// Answers until a signal comes. Whether it ended well.
+fn run_server(move s: Server) -> bool needs { std.sys.Host, std.tasks.Tasks, http.Exchange, http.Ticker, http.WorkerHandler, http.SseHub } {
+    let Server { pool, stop, listener, handle } = move s
+    defer pool.release()
+    defer std.sys.SignalWatcher.close(move stop) ?? ()
+    defer handle.release()
+    let well = true
+    scope {
+        let workers = fork { pool.run() }
+        provide { http.WorkerLane.FromPool(pool), http.PipeLane.None } { listener.run_on_signals(stop) ?? { well = false } }
+        pool.close()
+        workers.join_ok()
+    }
+    well
+}

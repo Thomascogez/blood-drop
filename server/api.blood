@@ -1,9 +1,6 @@
 /// The private JSON API behind the library page, under `/new/api`.
 namespace server
 
-@derive(std.Json)
-struct NewKey { key: str = "" }
-
 /// A refusal the page shows as it is.
 fn problem(status: u16, message: str) -> http.Response { http.Response.json<shared.Problem>(status, shared.Problem { message: message.clone() }) }
 
@@ -29,13 +26,13 @@ fn status_reply(c: Config, req: http.Request) -> http.Response needs { http.Clie
     let bindery = if library_of(c) is .Some(b) {
         try { b.check()?; "ok" } catch { e => if e == .BadKey { "bad_key" } else { "down" } }
     } else { "no_key" }
-    http.Response.json<shared.Status>(200, shared.Status { bindery, reader_url: address(req), max_books: c.max_books })
+    http.Response.json<shared.Status>(200, shared.Status { bindery, reader_url: address(req), max_books: c.max_books, formats: formats().map { f => f.ext.clone() } })
 }
 
 /// Tries the new key on Bindery, and keeps it only if it works.
 fn key_reply(c: Config, req: http.Request) -> http.Response needs { http.Client, std.sys.Fs } {
     if !c.env_key.is_empty() { return problem(409, "The key comes from the BINDERY_API_KEY setting. Change it there.") }
-    let key = try { std.json.decode<NewKey>(std.bytes.to_str(req.body_bytes())?)?.key.trim().clone() } catch { std.Malformed { .. } | std.json.Bad { .. } => return unreadable() }
+    let key = try { std.json.decode<shared.NewKey>(std.bytes.to_str(req.body_bytes())?)?.key.trim().clone() } catch { std.Malformed { .. } | std.json.Bad { .. } => return unreadable() }
     let refused = "Bindery refused this key"
     if key.is_empty() || !printable(key) { return problem(400, refused) }
     let b = Bindery { url: c.bindery_url.clone(), key }
@@ -125,7 +122,7 @@ fn upload_reply(c: Config, req: http.Request) -> http.Response needs { std.sys.F
     try { std.url.decode_segment(req.header("X-File-Name") ?? "", mut name)? } catch { std.Malformed { .. } => return unreadable() }
     try { http.Response.json<shared.Upload>(201, hold_upload(c, name, req.body_bytes())?) } catch {
         std.sys.IoError { .. } => disk_problem()
-        UploadError.Type => problem(415, "Add an EPUB, MOBI, AZW3, PDF, CBZ, CBR or TXT file.")
+        UploadError.Type => problem(415, "Add a file in one of these formats: ${std.text.join(formats().map { f => f.ext.upper() }, ", ")}.")
         UploadError.Content => problem(415, "This file isn't what its name says.")
         UploadError.TooLarge => problem(413, "This file is too large.")
         UploadError.Full => no_room()

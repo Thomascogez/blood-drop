@@ -1,0 +1,18 @@
+/// Times and sizes in words.
+namespace server
+
+/// How long ago, for sessions, which last a day. The server doesn't know the reader's time zone.
+fn ago(seconds: u64) -> str {
+    if seconds < 60 { "Just now" }
+    else if seconds < 120 { "1 minute ago" }
+    else if seconds < 3_600 { "${seconds / 60} minutes ago" }
+    else if seconds < 7_200 { "1 hour ago" }
+    else { "${seconds / 3_600} hours ago" }
+}
+
+/// Whole KB, rounded up, or MB with one decimal.
+fn size_text(bytes: u64) -> str {
+    if bytes < 1_048_576 { return "${if bytes == 0 { 1 } else { (bytes + 1_023) / 1_024 }} KB" }
+    let tenths = bytes * 10 / 1_048_576
+    "${tenths / 10}.${tenths % 10} MB"
+}

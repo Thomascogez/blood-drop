@@ -1,0 +1,61 @@
+/// The kinds of file Blood Drop takes, and names of files.
+namespace server
+
+/// `start` is how such a file begins, where that can be told. `media` is the type e-readers expect.
+/// `readers` are likely to open it.
+struct Format { ext: str, start: Vec<u8>, media: str, readers: Vec<Reader> }
+
+fn formats() -> Vec<Format> {
+    [
+        Format { ext: "epub", start: b"PK".to_vec(), media: "application/epub+zip", readers: [.Kobo, .Tolino] }
+        Format { ext: "mobi", start: [], media: "application/x-mobipocket-ebook", readers: [.Kobo, .Kindle] }
+        Format { ext: "azw3", start: [], media: "application/vnd.amazon.ebook", readers: [.Kindle] }
+        Format { ext: "pdf", start: b"%PDF".to_vec(), media: "application/pdf", readers: [.Kobo, .Tolino] }
+        Format { ext: "cbz", start: b"PK".to_vec(), media: "application/vnd.comicbook+zip", readers: [.Kobo] }
+        Format { ext: "cbr", start: b"Rar!".to_vec(), media: "application/vnd.comicbook-rar", readers: [.Kobo] }
+        Format { ext: "txt", start: [], media: "text/plain; charset=utf-8", readers: [.Kobo, .Kindle, .Tolino] }
+    ]
+}
+
+fn format_of(name: str) -> Option<Format> {
+    let ext = ext_of(name)
+    for f in formats() { if f.ext == ext { return .Some(f.clone()) } }
+    .None
+}
+
+fn media_of(name: str) -> str { if format_of(name) is .Some(f) { f.media.clone() } else { "application/octet-stream" } }
+
+/// `name` cut before its extension's dot, and the extension in lower case. A name without one, or
+/// with nothing before it, has an empty extension.
+fn split_ext(name: str) -> (str, str) {
+    let bytes = std.bytes.of_str(name)
+    let i = bytes.len()
+    while i > 1 {
+        i -= 1
+        if bytes[i] == '.' { return (name[0..i].clone(), name[i + 1..name.len()].lower()) }
+    }
+    (name.clone(), "")
+}
+
+pub fn ext_of(name: str) -> str {
+    let (_, ext) = split_ext(name)
+    ext
+}
+
+/// The last part of the path `name`, without control characters, or `book` when nothing is left.
+pub fn safe_name(name: str) -> str {
+    let kept = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(name) {
+        if b == '/' || b == '\\' { kept.clear() }
+        else if b >= 0x20 && b != 0x7F { kept.push_byte(b) }
+    }
+    let plain = (kept.to_str() ?? "").trim()
+    if plain.is_empty() || plain == "." || plain == ".." { "book" } else { plain }
+}
+
+/// Whether `b` has `want` at `at`.
+fn starts(b: [u8], at: u64, want: [u8]) -> bool {
+    if b.len() < at + want.len() { return false }
+    for i in 0..want.len() { if b[at + i] != want[i] { return false } }
+    true
+}

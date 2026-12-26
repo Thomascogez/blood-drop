@@ -87,9 +87,9 @@ test "a link is shown to copy, type and scan once the way in is open" {
     let call = taken(mut s)[0]
     assert call.body == "https://four-random-words-here.trycloudflare.com/K7P4QX"
     // The answer stands on what was pressed.
-    answer(mut s, call, 200, "")
+    let later = tell(mut s, .Replied(shared.Reply { id: call.id, status: 200, body: "" }))
     assert words(phone(s)).contains("COPIED")
-    let _ = tell(mut s, .Copied(s.copies))
+    for m in later { let _ = tell(mut s, m.clone()) }
     assert !words(phone(s)).contains("COPIED")
 }
 

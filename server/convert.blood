@@ -2,9 +2,6 @@
 namespace server
 
 @derive(Eq, Show, Copy)
-pub enum Target { Kepub, Mobi }
-
-@derive(Eq, Show, Copy)
 pub enum ConvertError { TooLarge, Failed, TimedOut }
 
 /// The most a book may unpack to.
@@ -35,16 +32,6 @@ fn is_even(name: str) -> bool {
     sum % 2 == 0
 }
 
-/// What the file `name` becomes for `reader`, or `None` when it goes as it is.
-pub fn target_for(reader: Reader, name: str) -> Option<Target> {
-    if ext_of(name) != "epub" { return .None }
-    match reader {
-        .Kobo => if name.lower().ends_with(".kepub.epub") { .None } else { .Some(.Kepub) }
-        .Kindle => .Some(.Mobi)
-        _ => .None
-    }
-}
-
 fn bound(t: Target) -> Bound {
     match t {
         .Kepub => Bound { bytes: 512 * MB, files: 65_535 }
@@ -54,7 +41,7 @@ fn bound(t: Target) -> Bound {
 
 fn converted_dir(c: Config, s: Session) -> str { "${sessions_dir(c)}/${s.id}/converted" }
 
-fn converted_name(f: SessionFile, t: Target) -> str { if t == .Kepub { "${f.id}.kepub.epub" } else { "${f.id}.mobi" } }
+fn converted_name(f: SessionFile, t: Target) -> str { "${f.id}.${t.ext()}" }
 
 /// Copies being made. Nothing here outlives the server that made it.
 fn work_dir(c: Config) -> str { "${c.data_dir}/work" }
@@ -96,7 +83,7 @@ fn make(c: Config, from: str, t: Target, to: str)
     std.sys.Fs.rename(result_in(work, t), to)?
 }
 
-fn result_in(work: str, t: Target) -> str { if t == .Kepub { "$work/out.kepub.epub" } else { "$work/out.mobi" } }
+fn result_in(work: str, t: Target) -> str { "$work/out.${t.ext()}" }
 
 /// Whether the EPUB at `path` holds no more than `most`, by its own list of contents. A list that
 /// can't be read passes: old books have names that aren't UTF-8, and the converters accept them.

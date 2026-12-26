@@ -1,4 +1,4 @@
-/// Which e-reader is asking, what it opens, and what its files must be called.
+/// Which e-reader is asking, and what it is offered for a file.
 namespace server
 
 @derive(Eq, Show, Copy)
@@ -15,56 +15,40 @@ pub fn detect(agent: str) -> Option<Reader> {
     else { .None }
 }
 
-/// Whether `reader` is likely to open files with the extension `ext`.
-pub fn opens(reader: Reader, ext: str) -> bool {
-    match reader {
-        .Kobo => " epub pdf mobi cbz cbr txt ".contains(" $ext ")
-        .Kindle => " mobi azw3 txt ".contains(" $ext ")
-        .Tolino => " epub pdf txt ".contains(" $ext ")
-        .Other => true
+/// What an EPUB can be converted to.
+@derive(Eq, Show, Copy)
+pub enum Target { Kepub, Mobi }
+
+fn Target.ext(t: Target) -> str { if t == .Kepub { "kepub.epub" } else { "mobi" } }
+
+/// What a reader gets for one file: what it is converted to, if it is, the name to save it under,
+/// and whether the reader is likely to open it.
+@derive(Eq, Show)
+pub struct Offer { pub target: Option<Target>, pub name: str, pub opens: bool }
+
+/// What `reader` gets for the file `name`.
+pub fn offer(reader: Reader, name: str) -> Offer {
+    let target: Option<Target> = if ext_of(name) != "epub" { .None } else {
+        match reader {
+            .Kobo => if name.lower().ends_with(".kepub.epub") { .None } else { .Some(.Kepub) }
+            .Kindle => .Some(.Mobi)
+            _ => .None
+        }
     }
-}
-
-/// `name` cut before its extension's dot, and the extension in lower case. A name without one, or
-/// with nothing before it, has an empty extension.
-fn split_ext(name: str) -> (str, str) {
-    let bytes = std.bytes.of_str(name)
-    let i = bytes.len()
-    while i > 1 {
-        i -= 1
-        if bytes[i] == '.' { return (name[0..i].clone(), name[i + 1..name.len()].lower()) }
-    }
-    (name.clone(), "")
-}
-
-pub fn ext_of(name: str) -> str {
-    let (_, ext) = split_ext(name)
-    ext
-}
-
-/// The last part of the path `name`, without control characters, or `book` when nothing is left.
-pub fn safe_name(name: str) -> str {
-    let kept = std.bytes.Bytes.new()
-    for b in std.bytes.of_str(name) {
-        if b == '/' || b == '\\' { kept.clear() }
-        else if b >= 0x20 && b != 0x7F { kept.push_byte(b) }
-    }
-    let plain = (kept.to_str() ?? "").trim()
-    if plain.is_empty() || plain == "." || plain == ".." { "book" } else { plain }
-}
-
-/// What `reader` should call the file `name`, once `converted` for it or as it is.
-pub fn name_for(reader: Reader, name: str, converted: bool) -> str {
+    let .Some(t) = target else { return as_it_is(reader, name) }
     let (stem, _) = split_ext(name)
-    match reader {
-        .Kobo => if converted && !name.lower().ends_with(".kepub.epub") { "$stem.kepub.epub" } else { name.clone() }
-        .Kindle => plain_ascii(if converted { "$stem.mobi" } else { name.clone() })
-        _ => name.clone()
-    }
+    Offer { target, name: name_on(reader, "$stem.${t.ext()}"), opens: true }
+}
+
+/// What `reader` gets for the file `name` when it isn't converted.
+pub fn as_it_is(reader: Reader, name: str) -> Offer {
+    let opens = reader == .Other || (if format_of(name) is .Some(f) { f.readers.contains(reader) } else { false })
+    Offer { target: .None, name: name_on(reader, name), opens }
 }
 
 /// Kindle keeps only these characters in a file name. Each of the others becomes one `_`.
-fn plain_ascii(name: str) -> str {
+fn name_on(reader: Reader, name: str) -> str {
+    if reader != .Kindle { return name.clone() }
     let out = std.bytes.Bytes.new()
     for b in std.bytes.of_str(name) {
         let letter = b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'

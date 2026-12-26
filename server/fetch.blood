@@ -1,0 +1,40 @@
+/// Reading from another server.
+namespace server
+
+@derive(Eq, Show, Copy)
+pub enum FetchError {
+    /// It can't be reached, or broke off.
+    Down
+    TooLarge
+}
+
+priv const CHUNK: u64 = 262_144
+
+/// The status and the open body at `url`. `key` goes with the request unless it is empty.
+fn open_url(url: str, key: str, total_ms: u64) -> (u16, http.BodyHandle) needs { http.Client } fails { FetchError } {
+    let opened = try {
+        let req = http.ClientRequest.get(url).with_timeout(http.ClientTimeout { total_ms })
+        if !key.is_empty() { req = req.with_header("X-Api-Key", key)? }
+        http.Client.open(req)?
+    } catch { _ => fail .Down }
+    let (status, _, body) = http.OpenedResponse.into_parts(move opened)
+    (status, body)
+}
+
+/// The next piece of `body`, and whether it is the last.
+fn next_chunk(mut body: http.BodyHandle) -> http.ClientBodyChunk needs { http.Client } fails { FetchError } {
+    try { http.Client.read_body(mut body, CHUNK)? } catch { _ => fail .Down }
+}
+
+/// The rest of `body`, up to `max` bytes. It is closed after.
+fn read_all(move body: http.BodyHandle, max: u64) -> Vec<u8> needs { http.Client } fails { FetchError } {
+    defer http.Client.close_body_quiet(move body)
+    let out: Vec<u8> = []
+    while true {
+        let chunk = next_chunk(mut body)?
+        if chunk.data.len() > max - out.len() { fail .TooLarge }
+        for x in chunk.data { out.push(x) }
+        if chunk.done { break }
+    }
+    out
+}

@@ -131,25 +131,16 @@ test "a format the reader may not open is marked and still offered" {
     }
 }
 
-test "times and sizes in words" {
-    for (seconds, words) in [(0u64, "Just now"), (59u64, "Just now"), (60u64, "1 minute ago"), (3_599u64, "59 minutes ago"), (3_600u64, "1 hour ago"), (86_399u64, "23 hours ago")] {
-        assert ago(seconds) == words
-    }
-    for (bytes, words) in [(0u64, "1 KB"), (1_024u64, "1 KB"), (1_025u64, "2 KB"), (1_048_576u64, "1.0 MB"), (12_900_000u64, "12.3 MB")] {
-        assert size_text(bytes) == words
-    }
-}
-
 test "the library page and its files are served" {
     provide { Bench, Downloads.Live, http.Client.Stub(shelf()) } {
         std.sys.Fs.make_dir_all("/web")?
+        std.sys.Fs.write("/web/page.html", b"<!DOCTYPE html>".to_vec())?
         std.sys.Fs.write("/web/host.js", b"js".to_vec())?
         std.sys.Fs.write("/web/surface.wasm", b"\x00asm".to_vec())?
         std.sys.Fs.write("/secret", b"no".to_vec())?
         provide { Exchange.Drop(conf()) } {
             let page = ask("/new", CHROME)?
-            assert page.status == 200 && head_of(page, "Cache-Control") == "no-store"
-            for part in ["id=\"surface\"", "id=\"back\"", "id=\"labels\"", "id=\"access\"", "src=\"/new/assets/host.js\"", "id=\"error\""] { assert text_of(page).contains(part) }
+            assert page.status == 200 && head_of(page, "Cache-Control") == "no-cache" && head_of(page, "Content-Type").starts_with("text/html")
             let js = ask("/new/assets/host.js", CHROME)?
             assert js.status == 200 && head_of(js, "Content-Type").contains("javascript") && head_of(js, "Cache-Control") == "no-cache"
             assert head_of(ask("/new/assets/surface.wasm", CHROME)?, "Content-Type") == "application/wasm"

@@ -86,8 +86,10 @@ pub fn shared_as(c: Config, code: str) -> Option<Session> needs { std.sys.Clock,
 }
 
 /// What is shared outside, and what is for the reader at home. Newest first.
-pub fn shares(c: Config) -> Vec<Session> needs { std.sys.Clock, std.sys.Fs } { list(c).filter { s => !s.code.is_empty() } }
-pub fn at_home(c: Config) -> Vec<Session> needs { std.sys.Clock, std.sys.Fs } { list(c).filter { s => s.code.is_empty() } }
+pub fn shares(c: Config) -> Vec<Session> needs { std.sys.Clock, std.sys.Fs } { list(c).filter { s => !s.for_home() } }
+pub fn at_home(c: Config) -> Vec<Session> needs { std.sys.Clock, std.sys.Fs } { list(c).filter { s => s.for_home() } }
+
+fn Session.for_home(s: Session) -> bool { s.code.is_empty() }
 
 /// What to call `f`: its title in Bindery, or its name without the extension.
 pub fn title_of(f: SessionFile) -> str {
@@ -151,7 +153,7 @@ fn disk_name(f: SessionFile) -> str {
 fn used(c: Config) -> u64 needs { std.sys.Fs } {
     let total: u64 = 0
     for id in ids_in(sessions_dir(c)) {
-        if read_session(c, id) is .Some(s) { 
+        if read_session(c, id) is .Some(s) {
             for f in s.files { total += f.size }
             for e in std.sys.Fs.list(converted_dir(c, s)) ?? [] { total += size_of("${converted_dir(c, s)}/${e.name}") }
         }
@@ -240,14 +242,8 @@ fn reason(e: BinderyError, what: str) -> str {
 pub fn hold_upload(c: Config, name: str, bytes: [u8]) -> shared.Upload
     needs { std.sys.Fs, std.sys.Random, Turn } fails { UploadError, std.sys.IoError } {
     let plain = safe_name(name)
-    let start: Vec<u8> = match ext_of(plain) {
-        "epub" | "cbz" => b"PK".to_vec()
-        "pdf" => b"%PDF".to_vec()
-        "cbr" => b"Rar!".to_vec()
-        "mobi" | "azw3" | "txt" => []
-        _ => fail UploadError.Type
-    }
-    if !starts(bytes, 0, start) { fail UploadError.Content }
+    let .Some(format) = format_of(plain) else { fail UploadError.Type }
+    if !starts(bytes, 0, format.start) { fail UploadError.Content }
     if bytes.len() > c.max_file { fail UploadError.TooLarge }
     Turn.take()
     defer Turn.give_back()

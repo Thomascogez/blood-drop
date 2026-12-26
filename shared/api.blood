@@ -1,6 +1,18 @@
 /// What the library page and the server say to each other, as JSON.
 namespace shared
 
+/// Where the server answers the page. One session is under `SESSIONS_PATH` by its id.
+pub const STATUS_PATH: str = "/new/api/status"
+pub const KEY_PATH: str = "/new/api/key"
+pub const BOOKS_PATH: str = "/new/api/books"
+pub const SESSIONS_PATH: str = "/new/api/sessions"
+pub const SHARES_PATH: str = "/new/api/shares"
+pub const UPLOADS_PATH: str = "/new/api/uploads"
+
+/// The key for Bindery, to try and keep.
+@derive(std.Json)
+pub struct NewKey { pub key: str = "" }
+
 /// One book of the library. `format` is its file's extension in capitals, such as `EPUB`.
 @derive(std.Json, Eq, Show)
 pub struct Book { pub id: u64, pub title: str, pub author: str, pub format: str, pub cover: bool }
@@ -25,14 +37,16 @@ pub struct CreateSession { pub book_ids: Vec<u64> = [], pub upload_ids: Vec<str>
 @derive(std.Json, Eq, Show)
 pub struct Upload { pub id: str, pub name: str }
 
-/// `bindery` is `ok`, `no_key`, `bad_key` or `down`. `max_books` is the most one session holds.
+/// `bindery` is `ok`, `no_key`, `bad_key` or `down`. `max_books` is the most one session holds,
+/// `formats` the extensions of the files that can be added.
 @derive(std.Json, Eq, Show)
-pub struct Status { pub bindery: str, pub reader_url: str, pub max_books: u64 }
+pub struct Status { pub bindery: str, pub reader_url: str, pub max_books: u64, pub formats: Vec<str> }
 
 @derive(std.Json, Eq, Show)
 pub struct Problem { pub message: str }
 
-/// A request the page wants made. The method `PICK_FILE` asks for a file first, and posts that.
+/// A request the page wants made. The method `PICK_FILE` asks for a file first, of
+/// the kinds in its body, and posts that.
 /// `SAY` makes no request: a screen reader reads its body. `COPY` puts its body on the clipboard.
 /// `FIND` answers with an address that e-readers can open too, given the one in its body.
 @derive(std.Json, Eq, Show)

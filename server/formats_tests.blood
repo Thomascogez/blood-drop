@@ -1,0 +1,15 @@
+namespace server
+
+test "a safe name is one plain part of a path" {
+    assert safe_name("../../etc/pa\nss.epub") == "pass.epub"
+    assert safe_name("C:\\books\\a.epub") == "a.epub"
+    assert safe_name("L'Étranger.epub") == "L'Étranger.epub"
+    for bad in ["", "   ", ".", "..", "a/", "\n"] { assert safe_name(bad) == "book" }
+}
+
+test "an extension is the last part, in lower case" {
+    assert ext_of("Tome 1.EPUB") == "epub"
+    assert ext_of("a.kepub.epub") == "epub"
+    assert ext_of("noext") == ""
+    assert ext_of(".epub") == ""
+}

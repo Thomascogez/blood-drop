@@ -50,7 +50,8 @@ test "changes need the page's own header" {
 test "the key is tried before it is kept" {
     provide { Bench, Downloads.Live, http.Client.Stub(library()) } {
         provide { Exchange.Drop(conf()) } {
-            assert text_of(call(.Get, "/new/api/status", "")?) == "{\"bindery\":\"no_key\",\"reader_url\":\"http://umbrel.local:3002\",\"max_books\":20}"
+            let status = std.json.decode<shared.Status>(text_of(call(.Get, "/new/api/status", "")?))?
+            assert status.bindery == "no_key" && status.reader_url == "http://umbrel.local:3002" && status.max_books == 20 && status.formats.contains("epub")
             assert call(.Post, "/new/api/key", "{\"key\":\"  $KEY\\n\"}")?.status == 204
             assert read_key(conf()) == .Some(KEY)
             assert http.ClientStubCtrl.requests()[0].headers.get("X-Api-Key") == .Some(KEY)

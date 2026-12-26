@@ -47,7 +47,7 @@ fn opened() -> State {
     let s = State {}
     let _ = tell(mut s, .Replied(shared.Reply { id: 0, status: 0, body: "" }))
     for c in taken(mut s) {
-        if c.path == "/new/api/status" { answer(mut s, c, 200, r#"{"bindery":"ok","reader_url":"http://umbrel.local:3002","max_books":20}"#) }
+        if c.path == "/new/api/status" { answer(mut s, c, 200, r#"{"bindery":"ok","reader_url":"http://umbrel.local:3002","max_books":20,"formats":["epub","pdf"]}"#) }
         else if c.path == "/new/api/sessions" { answer(mut s, c, 200, "[]") }
         else if c.path == "/new/api/shares" { answer(mut s, c, 200, r#"{"address":"","items":[]}"#) }
         else { answer(mut s, c, 200, page(1, 50, .Some(50))) }
@@ -118,7 +118,7 @@ test "one press sends a book to the reader" {
     assert calls[0].body == "{\"book_ids\":[3],\"upload_ids\":[],\"outside\":false}"
     assert s.is_sending(3) && s.is_sending(4) && !s.on_reader(3)
     answer(mut s, calls[0], 201, told(sent("s1", [3], "")))
-    assert s.landed == "s1" && !s.is_sending(3) && s.on_reader(3) && s.is_sending(4) && s.spoken == "Book 3 is on your reader's page"
+    assert s.landed.what == "s1" && !s.is_sending(3) && s.on_reader(3) && s.is_sending(4) && s.spoken == "Book 3 is on your reader's page"
     answer(mut s, calls[1], 409, problem("Book 4: Bindery no longer has its file."))
     assert !s.is_sending(4) && !s.on_reader(4) && s.notice == "Book 4: Bindery no longer has its file."
     // It is there already; the other can be tried again.
@@ -144,14 +144,14 @@ test "a book is taken off the reader with one press" {
 test "the address is one that e-readers know" {
     let s = opened()
     let _ = tell(mut s, .Retry)
-    answer(mut s, taken(mut s)[0], 200, r#"{"bindery":"ok","reader_url":"http://umbrel.local:3002","max_books":20}"#)
+    answer(mut s, taken(mut s)[0], 200, r#"{"bindery":"ok","reader_url":"http://umbrel.local:3002","max_books":20,"formats":["epub","pdf"]}"#)
     let find = taken(mut s)[0]
     assert find.method == "FIND" && find.body == "http://umbrel.local:3002"
     answer(mut s, find, 200, "")
     assert s.reader_url == "http://umbrel.local:3002"
     answer(mut s, find, 200, "ignored")
     let _ = tell(mut s, .Retry)
-    answer(mut s, taken(mut s)[0], 200, r#"{"bindery":"ok","reader_url":"http://umbrel.local:3002","max_books":20}"#)
+    answer(mut s, taken(mut s)[0], 200, r#"{"bindery":"ok","reader_url":"http://umbrel.local:3002","max_books":20,"formats":["epub","pdf"]}"#)
     answer(mut s, taken(mut s)[0], 200, "http://umbrel.lan:3002")
     assert s.reader_url == "http://umbrel.lan:3002"
 }
@@ -191,18 +191,18 @@ test "a link is made once, and shown when the way in is open" {
     let _ = tell(mut s, .Copy(s.link(s.shares[0])))
     let copy = taken(mut s)[0]
     assert copy.method == "COPY" && copy.body == "https://a.trycloudflare.com/K7P4QX"
-    answer(mut s, copy, 200, "")
-    assert s.copied == copy.body && s.spoken == "Link copied" && s.notice.is_empty()
-    // A second copy is told anew, and an older one doesn't end it.
+    let first = tell(mut s, .Replied(shared.Reply { id: copy.id, status: 200, body: "" }))
+    assert s.copied.what == copy.body && s.spoken == "Link copied" && s.notice.is_empty()
+    // A second copy is told anew, and the end of the first doesn't end it.
     let _ = tell(mut s, .Copy(s.link(s.shares[0])))
-    answer(mut s, taken(mut s)[0], 200, "")
-    let _ = tell(mut s, .Copied(1))
-    assert !s.copied.is_empty()
-    let _ = tell(mut s, .Copied(2))
-    assert s.copied.is_empty()
+    let second = tell(mut s, .Replied(shared.Reply { id: taken(mut s)[0].id, status: 200, body: "" }))
+    for m in first { let _ = tell(mut s, m.clone()) }
+    assert !s.copied.what.is_empty()
+    for m in second { let _ = tell(mut s, m.clone()) }
+    assert s.copied.what.is_empty()
     let _ = tell(mut s, .Copy(s.link(s.shares[0])))
     answer(mut s, taken(mut s)[0], 403, "")
-    assert s.copied.is_empty() && s.notice.contains("scan the code")
+    assert s.copied.what.is_empty() && s.notice.contains("scan the code")
 }
 
 test "a link that can't be made keeps the books and says why" {
@@ -220,7 +220,7 @@ test "without a key the page asks for one" {
     let s = opened()
     for state in ["no_key", "bad_key"] {
         let _ = tell(mut s, .Retry)
-        answer(mut s, taken(mut s)[0], 200, "{\"bindery\":\"$state\",\"reader_url\":\"http://a\",\"max_books\":20}")
+        answer(mut s, taken(mut s)[0], 200, "{\"bindery\":\"$state\",\"reader_url\":\"http://a\",\"max_books\":20,\"formats\":[]}")
         assert s.needs_key()
     }
     let _ = tell(mut s, .SaveKey)
@@ -270,7 +270,7 @@ test "a file added by hand is sent, or picked for a link" {
     let _ = tell(mut s, .PickFile)
     let _ = tell(mut s, .PickFile)
     let calls = taken(mut s)
-    assert calls.len() == 1 && calls[0].method == "PICK_FILE" && calls[0].path == "/new/api/uploads"
+    assert calls.len() == 1 && calls[0].method == "PICK_FILE" && calls[0].path == "/new/api/uploads" && calls[0].body == ".epub,.pdf"
     answer(mut s, calls[0], 201, r#"{"id":"u1","name":"a.epub"}"#)
     let call = taken(mut s)[0]
     assert call.path == "/new/api/sessions" && call.body == "{\"book_ids\":[],\"upload_ids\":[\"u1\"],\"outside\":false}"
@@ -297,10 +297,10 @@ test "stopping a link asks first" {
     s.address = "https://a.trycloudflare.com"
     s.asking = true
     // The first press only asks, and is forgotten after a while.
-    assert tell(mut s, .Stop("s1")) == [Msg.Spare("s1")]
-    assert taken(mut s).is_empty() && s.doomed == "s1"
-    let _ = tell(mut s, .Spare("s1"))
-    assert s.doomed.is_empty()
+    let later = tell(mut s, .Stop("s1"))
+    assert taken(mut s).is_empty() && s.doomed.what == "s1"
+    for m in later { let _ = tell(mut s, m.clone()) }
+    assert s.doomed.what.is_empty()
     let _ = tell(mut s, .Stop("s2"))
     let _ = tell(mut s, .Stop("s1"))
     assert taken(mut s).is_empty()
