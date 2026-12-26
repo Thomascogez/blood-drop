@@ -16,7 +16,6 @@ fn digging(tries: u64) -> str {
 /// The height of the scene over a link `room` wide.
 fn scene_height(room: f32) -> f32 { between(room * 0.38, 100.0, 140.0) }
 
-/// What is picked for the next link, then the links there are.
 fn outside_page(s: State, eager: bool, mut v: ui.View<Msg>, room: f32, h: f32) {
     for i in 0..s.picked.len() {
         let b = s.picked[s.picked.len() - 1 - i]
@@ -29,8 +28,7 @@ fn outside_page(s: State, eager: bool, mut v: ui.View<Msg>, room: f32, h: f32) {
         tell_all(mut v, "hint", about, 14.0, room, dim())
         gap(mut v, "h1", 8.0)
         cue(mut v, "how", "Add books, then make a link", bone())
-        let lines = wrap(about, 14.0, room).len()
-        drop_lives(mut v, DIGGER, room, h - 38.0 - lines.to_f32() * 19.6, eager)
+        drop_lives(mut v, DIGGER, room, h - 38.0 - tell_height(about, 14.0, room), eager)
     }
     for i in 0..s.shares.len() {
         let x = s.shares[i]

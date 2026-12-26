@@ -23,7 +23,7 @@ const BORED = 26, ASLEEP = 14 // seconds until it falls asleep, and then until t
 export class Actor extends Guest {
   constructor(kind) {
     super()
-    Object.assign(this, { kind, part: PARTS[kind], x: null, y: 0, vx: 0, vy: 0, stretch: 1, stretchV: 0, turn: 1, mode: 'look', since: 1, until: 2.6, t: 1, act: 0, pokes: 0, words: '', wordsTill: 0, bits: [], calm: 0, eager: false, box: [0, 0, 0, 0], trail: [], drawn: -1e9, resting: false, goal: 0, seen: -1 })
+    Object.assign(this, { kind, part: PARTS[kind], x: null, y: 0, vx: 0, vy: 0, stretch: 1, stretchV: 0, mode: 'look', since: 1, until: 2.6, t: 1, act: 0, pokes: 0, words: '', wordsTill: 0, bits: [], calm: 0, eager: false, box: [0, 0, 0, 0], trail: [], drawn: -1e9, goal: 0, seen: -1 })
     this.pose = { lx: -0.46, ly: -0.16, rx: 0.46, ry: -0.16, lookX: 0, lookY: 0, lid: 0, mouth: 0.3, open: 0, lean: 0, sit: 0 }
   }
 
@@ -43,14 +43,13 @@ export class Actor extends Guest {
     this.eager = eager; this.box = place
     // Small steps, however long the last picture took.
     let left = fresh ? 0.01 : Math.min(0.1, (now - this.drawn) / 1000)
-    if (still.matches) { left = this.k ? 0 : 0.01; Object.assign(this, { mode: kind === 'reading' ? 'read' : 'look', y: 0, vy: 0, wordsTill: 0 }) }
+    if (still.matches) { left = fresh ? 0.01 : 0; Object.assign(this, { mode: kind === 'reading' ? 'read' : 'look', y: 0, vy: 0, wordsTill: 0 }) }
     for (; left > 0; left -= 1 / 60) this.step(Math.min(left, 1 / 60), w, h)
     this.drawn = now
     if (this.canvas?.width !== Math.round(w * scale) || this.canvas.height !== Math.round(h * scale)) [this.canvas, this.c] = canvasOf(w, h, scale)
     this.c.clearRect(0, 0, w, h)
     this.draw(this.c)
-    this.resting = still.matches || this.asleep()
-    if (!this.resting) alone(30)
+    if (!still.matches && !this.asleep()) alone(30)
     return this.canvas
   }
   enter(kind) { this.cast(kind); this.calm = 0; this.mode = 'look'; this.x = null; this.until = this.t + 1 }
@@ -92,7 +91,7 @@ export class Actor extends Guest {
     const fresh = performance.now() - b[2] < 120
     this.vx = fresh ? clamp((b[0] - a[0]) / dt, -900, 900) : 0
     this.vy = fresh ? clamp(-(b[1] - a[1]) / dt, -900, 700) : 0
-    this.mode = 'thrown'; this.since = this.t; this.bounces = 0; this.hardest = 0
+    this.mode = 'thrown'; this.since = this.t; this.hardest = 0
     if (Math.hypot(this.vx, this.vy) > 350) this.say('wheee', 1.2)
   }
   poke() {

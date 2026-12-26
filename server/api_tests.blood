@@ -12,7 +12,6 @@ fn send_to(move req: http.TestReq) -> http.TestRes needs { http.Exchange } fails
 
 fn message_of(r: http.TestRes) -> str { try { std.json.decode<shared.Problem>(text_of(r))?.message } catch { std.json.Bad { .. } => text_of(r) } }
 
-/// [[conf]] with the key from the environment.
 fn keyed() -> Config {
     let c = conf()
     c.env_key = KEY

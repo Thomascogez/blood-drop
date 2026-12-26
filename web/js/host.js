@@ -1101,7 +1101,7 @@ export async function start(opts = {}) {
     }, () => lastInputWasPointer)
     setText('status', `Blood / Wasm / ${kind}`)
     setText('renderer', kind === 'WebGPU' ? 'WebGPU uses the shared WGSL shader' : 'Canvas 2D draws the shapes here')
-    // blood-drop: requests and replies, covers, and scrolling by touch.
+    // blood-drop: requests and replies, and scrolling by touch.
     pump = attach(ui, () => send(), () => {
       if (!lastFrame || tornDown || ui.dead) return
       paint(lastFrame)

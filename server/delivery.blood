@@ -77,7 +77,7 @@ fn download(c: Config, meta: http.RequestMeta, req: http.Request, s: Session, do
         if f.id != wanted { continue }
         let given = if query(req, "original") == "1" { as_it_is(reader, f.name) } else { offer(reader, f.name) }
         let .Some(t) = given.target else { return send(meta, req, files_dir(c, s), disk_name(f), media_of(f.name)) }
-        try { let _ = convert(c, s, f, t)? } catch {
+        try { convert(c, s, f, t)? } catch {
             // It may have been deleted while its copy was being made.
             e => return reply(if get(c, s.id) is .None { gone_reply(door.home) } else { http.Response.html(500, unconverted_page(f, door, reader, e)) })
         }

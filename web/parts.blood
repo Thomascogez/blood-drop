@@ -16,6 +16,9 @@ fn mono_size(text: str, room: f32, most: f32) -> f32 {
     most.min(room / (n * 0.61))
 }
 
+/// The height of `text` in [[tell_all]].
+fn tell_height(text: str, size: f32, room: f32) -> f32 { wrap(text, size, room).len().to_f32() * size * 1.4 }
+
 /// Text on as many lines as it needs in `room` points.
 fn tell_all(mut v: ui.View<Msg>, key: str, text: str, size: f32, room: f32, color: ui.Color) {
     v.col(key, ui.Box {}) { mut v =>

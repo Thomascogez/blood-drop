@@ -18,10 +18,10 @@ function eyes(c, x, y, k, lean, look, blink) {
   c.restore()
 }
 
-function legs(c, x, y, k, step, color) {
+function legs(c, x, y, k, step) {
   for (const side of [-1, 1]) {
     const fx = x + side * k * 0.13 + Math.sin(step + (side > 0 ? Math.PI : 0)) * k * 0.13
-    line(c, color, k * 0.055, [x + side * k * 0.11, y - k * 0.04], [fx, y + k * 0.16], [fx + k * 0.09, y + k * 0.16])
+    line(c, BONE, k * 0.055, [x + side * k * 0.11, y - k * 0.04], [fx, y + k * 0.16], [fx + k * 0.09, y + k * 0.16])
   }
 }
 
@@ -126,7 +126,7 @@ function scene(c, w, h, t, { dug, out, proud, hurry }) {
     line(c, BONE, 5, [wx, wy], [wx + sway, wy + up * 7], [wx + sway * 1.5 + up * 4, wy + up * 13])
     c.fillStyle = INK; c.beginPath(); c.arc(wx + sway * 1.5 + up * 4 + 1, wy + up * 13, 1.1, 0, TAU); c.fill()
   }
-  legs(c, dx, dy, k, digging ? t * 9 : 0, BONE)
+  legs(c, dx, dy, k, digging ? t * 9 : 0)
   helmet(c, dx, dy, k, lean)
   eyes(c, dx, dy, k, lean, digging ? 1 : -0.7, t % 3.1 < 0.14)
   if (digging) {

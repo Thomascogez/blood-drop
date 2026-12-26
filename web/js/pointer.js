@@ -39,8 +39,10 @@ export function watch(surface) {
   }, true)
   addEventListener('pointerdown', e => {
     place(e)
-    held = there().find(q => q.press(pointer.x, pointer.y)) ?? null
-    if (held) { e.stopPropagation(); e.preventDefault() }
+    if (!held) { // a second finger changes nothing
+      held = there().find(q => q.press(pointer.x, pointer.y)) ?? null
+      if (held) { e.stopPropagation(); e.preventDefault() }
+    }
     alone(0)
   }, true)
   for (const kind of ['pointerup', 'pointercancel']) addEventListener(kind, e => {

@@ -6,12 +6,7 @@ import { watch } from './pointer.js'
 // `ui` is an open window, `step` draws a frame, `paint` redraws the last one and `say` has a screen
 // reader read a text.
 export function attach(ui, step, paint, say) {
-  let queued = false
-  onPage(() => {
-    if (queued) return
-    queued = true
-    requestAnimationFrame(() => { queued = false; paint() })
-  })
+  onPage(paint)
   watch(document.getElementById('surface'))
   document.getElementById('boot')?.remove()
   ui.deliver(JSON.stringify({ id: 0, status: 0, body: '' })) // the page is open

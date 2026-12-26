@@ -39,21 +39,19 @@ fn bound(t: Target) -> Bound {
     }
 }
 
-fn converted_dir(c: Config, s: Session) -> str { "${sessions_dir(c)}/${s.id}/converted" }
-
 fn converted_name(f: SessionFile, t: Target) -> str { "${f.id}.${t.ext()}" }
 
 /// Copies being made. Nothing here outlives the server that made it.
 fn work_dir(c: Config) -> str { "${c.data_dir}/work" }
 
-/// The path of `f` converted to `t`, made now unless it already was.
-pub fn convert(c: Config, s: Session, f: SessionFile, t: Target) -> str
+/// Has the copy of `f` for `t` in `converted_dir`, made now unless it already was.
+pub fn convert(c: Config, s: Session, f: SessionFile, t: Target)
     needs { Benches, std.sys.Fs, std.sys.Process, std.sys.Random } fails { ConvertError } {
     let made = "${converted_dir(c, s)}/${converted_name(f, t)}"
     let bench = "${s.id}/${converted_name(f, t)}"
     Benches.take(bench)
     defer Benches.give_back(bench)
-    if size_of(made) > 0 { return made }
+    if size_of(made) > 0 { return }
     try {
         std.sys.Fs.make_dir_all(converted_dir(c, s))?
         make(c, file_path(c, s, f), t, made)?
@@ -62,7 +60,6 @@ pub fn convert(c: Config, s: Session, f: SessionFile, t: Target) -> str
         std.sys.IoError { kind, .. } => fail if kind == .TimedOut { ConvertError.TimedOut } else { ConvertError.Failed }
         e => fail e
     }
-    made
 }
 
 /// Converts `from` in a folder of its own and moves the result to `to` once it is whole.
@@ -95,7 +92,6 @@ fn unpacks_within(path: str, most: Bound) -> bool needs { std.sys.Fs } fails { s
     }
 }
 
-/// The program that converts `from` into the folder `work`.
 fn command_for(c: Config, t: Target, from: str, work: str, linux: bool) -> std.sys.Command {
     let result = result_in(work, t)
     let words: Vec<str> = match t {

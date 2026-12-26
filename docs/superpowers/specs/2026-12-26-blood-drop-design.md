@@ -201,7 +201,7 @@ Chosen by the user on 2026-12-26: dark, like blood-lang.org, with the dotted loo
 The idea: the reader is drawn on the page, and its screen shows what the real one shows.
 
 - **Colours:** ground `#0c0c0b`, panel `#151513`, paper `#e8e4d9`, quieter text `#9c978b`, control borders `#716c62`. On paper, ink `#121211` and quieter `#57534a`. One accent, blood red `#e8203e`, for the drop and everything done or under way.
-- **Newspaper dots** are decoration only: the reader's body, the scenes, and the cards of books without a cover (`web/js/print.js`). Covers are in their own colours, so that they can be recognised.
+- **Newspaper dots** are decoration only: the reader's body, the scenes, and the cards of books without a cover (`web/js/textures.js`). Covers are in their own colours, so that they can be recognised. `web/look.blood` holds the colours, proportions and picture numbers; the build hands them to the scripts and to `web/page.html`.
 - **Type:** the device's monospace for the name, labels, buttons, addresses and codes. Helvetica, otherwise Arial, for titles, authors and sentences. Labels are in lower case, sentences aren't. Tabs and stamped words are in capitals, as on blood-lang.org.
 - **Red ink**, taken from that site at the user's request: a worn line under the open tab, worn blocks with black words on them ("SENT", "ADDED", "COPIED", "MAKE A LINK"), a small red mark before what to do next, and red dots running over hatching while something takes time.
 - **Shape:** every corner is square, borders are 1 pt, nothing has a shadow.
@@ -211,7 +211,7 @@ The idea: the reader is drawn on the page, and its screen shows what the real on
 - **Reader pages** are black on white for e-ink, with large black Download buttons and no red.
 - Blood measures text slightly too narrow, so give text boxes a `Fill` or fixed width, never `Hug`.
 
-The drop is a character with eyes, arms and legs. It lives in the empty places (`web/js/actor.js`), and acts in short scenes filmed at twelve frames a second (`web/js/scene.js`).
+The drop is a character with eyes, arms and legs. It lives in the empty places (`web/js/actor.js`), and acts in short scenes filmed at twelve frames a second (`web/js/tunnel.js`, `ink.js`, `film.js`).
 
 - **Where:** on the reader's screen, waiting when nothing is there and reading once a book has come, as long as there is room. With a helmet under "share outside" while nothing is shared. With a magnifying glass where no book matches.
 - **What it does by itself:** looks at the pointer, walks, checks its watch, juggles, balances a book, sneezes, waves, says two or three words. After 26 seconds without anybody it sits down and sleeps, and 14 seconds later the picture stands still.

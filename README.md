@@ -60,7 +60,7 @@ You need Blood 0.0.23, and a clang and lld that can build WebAssembly (on a Mac:
 
 ```sh
 blood check && blood lint && blood test server web shared
-scripts/build-web.sh
+scripts/build-web.sh && node --test web/js/tests.mjs
 blood build server -o dist/blood-drop
 DATA_DIR=data BINDERY_URL=http://localhost:8787 dist/blood-drop
 ```

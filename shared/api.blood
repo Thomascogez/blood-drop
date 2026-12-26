@@ -1,7 +1,8 @@
 /// What the library page and the server say to each other, as JSON.
 namespace shared
 
-/// Where the server answers the page. One session is under `SESSIONS_PATH` by its id.
+/// Where the server answers the page. One session is under `SESSIONS_PATH` by its id. Covers are at
+/// `/new/api/covers/`, which `web/js/covers.js` asks for.
 pub const STATUS_PATH: str = "/new/api/status"
 pub const KEY_PATH: str = "/new/api/key"
 pub const BOOKS_PATH: str = "/new/api/books"
@@ -45,8 +46,8 @@ pub struct Status { pub bindery: str, pub reader_url: str, pub max_books: u64, p
 @derive(std.Json, Eq, Show)
 pub struct Problem { pub message: str }
 
-/// A request the page wants made. The method `PICK_FILE` asks for a file first, of
-/// the kinds in its body, and posts that.
+/// A request the page wants made. The method `PICK_FILE` asks for a file first, of the kinds in its
+/// body, and posts that.
 /// `SAY` makes no request: a screen reader reads its body. `COPY` puts its body on the clipboard.
 /// `FIND` answers with an address that e-readers can open too, given the one in its body.
 @derive(std.Json, Eq, Show)

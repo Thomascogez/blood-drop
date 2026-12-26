@@ -105,7 +105,12 @@ fn State.has(s: State, book: u64) -> bool { s.picked.any({ b => b.id == book }) 
 fn State.is_sending(s: State, book: u64) -> bool { s.sending.any({ b => b.id == book }) }
 fn State.on_reader(s: State, book: u64) -> bool { s.sessions.any({ x => x.books.any({ b => b == book }) }) }
 
-/// The link to one sharing.
+/// Where the next books of this search start, if they can be asked for now.
+fn State.next(s: State) -> Option<u64> { if s.loading || !s.trouble.is_empty() || s.query != s.sent { .None } else { s.next_offset } }
+
+/// What a screen reader says next to what is pressed.
+fn State.news(s: State) -> str { if !s.trouble.is_empty() { s.trouble.clone() } else if !s.notice.is_empty() { s.notice.clone() } else { s.spoken.clone() } }
+
 fn State.link(s: State, x: shared.SessionSummary) -> str { "${s.address}/${x.code}" }
 
 /// Queues `call`, which gets its id here. `about` is what its answer will need to know.
@@ -195,9 +200,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             cmds.after(std.time.millis(300), .Search(s.typed))
         }
         .Search(n) => if n == s.typed { s.ask_books(0) }
-        .More => if !s.loading && s.trouble.is_empty() && s.query == s.sent {
-            if s.next_offset is .Some(at) { s.ask_books(at) }
-        }
+        .More => if s.next() is .Some(at) { s.ask_books(at) }
         .Window(first) => s.first = first
         .Side(outside) => s.outside = outside
         .Press(id) => {
@@ -259,7 +262,6 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     cmds
 }
 
-/// Takes in the server's answer to one call.
 fn replied(mut s: State, mut cmds: ui.Cmds<Msg>, r: shared.Reply) {
     let call: Option<Waiting> = .None
     for w in s.waiting { if w.id == r.id { call = .Some(Waiting { id: w.id, purpose: w.purpose, about: w.about.clone() }) } }

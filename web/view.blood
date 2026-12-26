@@ -33,7 +33,6 @@ fn wanted(win: ui.Scene<Msg>, s: State) -> Vec<Msg> {
     let first = hidden.saturating_sub(SPARE)
     // A row of slack, so that not every step of a scroll redraws the rows.
     if first > s.first + 1 || first < s.first { out.push(.Window(first)) }
-    let more = s.next_offset != .None && !s.loading && s.trouble.is_empty() && s.query == s.sent
-    if more && books.y + books.h < list.y + list.h + NEAR { out.push(.More) }
+    if s.next() != .None && books.y + books.h < list.y + list.h + NEAR { out.push(.More) }
     out
 }

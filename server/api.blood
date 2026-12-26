@@ -60,8 +60,12 @@ fn books_reply(c: Config, req: http.Request) -> http.Response needs { http.Clien
     try { http.Response.json<shared.BookPage>(200, b.search(query(req, "q"), offset)?) } catch { e => bindery_problem(c, e) }
 }
 
-/// The value of `name` in the address, or an empty one.
-fn query(req: http.Request, name: str) -> str { std.url.query_param(std.bytes.to_str(req.query()) ?? "", name) ?? "" }
+/// The scheme and host the browser used, also through a proxy. Only shown, never trusted.
+fn address(req: http.Request) -> str {
+    let scheme = req.header("X-Forwarded-Proto") ?? "http"
+    let host = req.header("X-Forwarded-Host") ?? req.header("Host") ?? ""
+    "$scheme://$host"
+}
 
 fn cover_reply(c: Config, req: http.Request) -> http.Response needs { http.Client, std.sys.Fs } {
     let .Some(b) = library_of(c) else { return no_key() }

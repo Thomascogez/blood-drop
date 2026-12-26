@@ -142,6 +142,8 @@ pub fn file_path(c: Config, s: Session, f: SessionFile) -> str { "${files_dir(c,
 
 fn files_dir(c: Config, s: Session) -> str { "${sessions_dir(c)}/${s.id}/files" }
 
+fn converted_dir(c: Config, s: Session) -> str { "${sessions_dir(c)}/${s.id}/converted" }
+
 /// `0.epub`: the converters go by the extension. One with anything but letters and digits is left out.
 fn disk_name(f: SessionFile) -> str {
     let ext = ext_of(f.name)

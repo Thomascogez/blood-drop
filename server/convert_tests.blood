@@ -96,7 +96,17 @@ test "a book that can't be converted is offered as it is" {
     }
 }
 
-test "a book too large to unpack is refused" {
+test "a book with too many files for a Kindle isn't converted" {
+    provide { Bench } {
+        let names: Vec<str> = []
+        for i in 0..10_001u64 { names.push("$i") }
+        let id = put_book("a.epub", names)?
+        if get(conf(), id) is .Some(s) { assert (try { convert(conf(), s, s.files[0], .Mobi)?; false } catch { e => e == ConvertError.TooLarge }) }
+        assert runs() == 0
+    }
+}
+
+test "what a book unpacks to is counted" {
     provide { Bench } {
         let id = put_book("a.epub", ["1", "2", "3"])?
         let s = get(conf(), id)
@@ -116,7 +126,7 @@ test "a book whose list of contents can't be read is left to the converter" {
         let bytes = std.sys.Fs.read(at)?
         for i in 0..bytes.len() - 6 { if bytes[i..i + 6] == b"_e.htm" { bytes[i + 1] = 0xE9 } }
         std.sys.Fs.write(at, bytes)?
-        if get(conf(), id) is .Some(s) { let _ = convert(conf(), s, s.files[0], .Mobi)? }
+        if get(conf(), id) is .Some(s) { convert(conf(), s, s.files[0], .Mobi)? }
         assert runs() == 1
     }
 }
@@ -127,12 +137,11 @@ test "converted copies count towards the total" {
         let before = used(conf())
         let c = conf()
         if get(c, id) is .Some(s) {
-            let at = convert(c, s, s.files[0], .Kepub)?
-            assert at == "/data/sessions/$id/converted/0.kepub.epub"
+            convert(c, s, s.files[0], .Kepub)?
             assert used(c) == before + 4
             // With no room left, the copy isn't kept.
             c.max_total = before + 4
-            assert (try { let _ = convert(c, s, s.files[0], .Mobi)?; "made" } catch { e => "$e" }) == "ConvertError.TooLarge"
+            assert (try { convert(c, s, s.files[0], .Mobi)?; "made" } catch { e => "$e" }) == "ConvertError.TooLarge"
             assert used(c) == before + 4
         }
     }

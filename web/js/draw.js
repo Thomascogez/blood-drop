@@ -11,11 +11,11 @@ export const random = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
 export const css = rgb => `#${rgb.toString(16).padStart(6, '0')}`
 export const parts = rgb => [rgb >> 16, rgb >> 8 & 255, rgb & 255]
 
-export function canvasOf(w, h, k) {
+export function canvasOf(w, h, k, options) {
   const canvas = document.createElement('canvas')
   canvas.width = Math.max(1, Math.round(w * k))
   canvas.height = Math.max(1, Math.round(h * k))
-  const c = canvas.getContext('2d')
+  const c = canvas.getContext('2d', options)
   c.scale(k, k)
   return [canvas, c]
 }

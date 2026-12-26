@@ -64,6 +64,12 @@ for hidden in /new /new/api/books /join "/join/$id" /AAAAAA; do [ "$(away "$hidd
 for _ in $(seq 50); do [ "$(away /)" = 000 ] && break; sleep 0.2; done
 [ "$(away /)" = 000 ] || fail "it still serves outside"
 [ "$(docker exec "$name" id -u)" = 1000 ] || fail "it runs as root"
+
+# Stopping while something is shared.
+[ "$(code -H 'X-Blood-Drop: 1' -d '{"book_ids":[1],"outside":true}' "$url/new/api/sessions")" = 201 ] || fail "nothing is shared again"
+for _ in $(seq 50); do [ "$(away /)" = 200 ] && break; sleep 0.2; done
+own=$(docker exec "$name" hostname -i | awk '{print $1}')
+[ "$(docker exec "$name" curl -s -o /dev/null -w '%{http_code}' "http://$own:3003/" || true)" = 000 ] || fail "other machines reach the server for outside"
 docker stop -t 5 "$name" > /dev/null
 [ "$(docker inspect -f '{{.State.ExitCode}}' "$name")" = 0 ] || fail "it doesn't stop cleanly"
 echo "ok $image ${platform:-}${skipped:+ ($skipped)}"

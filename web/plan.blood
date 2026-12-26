@@ -8,7 +8,7 @@ const SEND: f32 = 38.0
 
 const TABS: f32 = 44.0
 
-/// Where everything goes in a page `w` by `h`: the reader beside the books when `wide`, under them otherwise.
+/// The page is `w` by `h`: the reader is beside the books when `wide`, under them otherwise.
 @derive(Copy)
 struct Plan {
     w: f32, h: f32, wide: bool

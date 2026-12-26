@@ -22,9 +22,6 @@ priv const LIVE: u32 = 17
 /// The largest body of any request but an added file.
 priv const SMALL_BODY: u64 = 65_536
 
-/// A page or file, asked for without a body.
-fn add_page(mut b: http.RouterBuilder, path: str, id: u32) fails { http.RouteConflict } { b.add_with_plan(.Get, path, id, .Worker { max_bytes: .Some(0) })? }
-
 pub layer Exchange.Drop(move c: Config): http.Exchange needs { Benches, Downloads, http.Client, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, Turn } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         add_page(mut b, "/", ROOT)?
@@ -98,17 +95,8 @@ fn web_file(c: Config, name: str, req: http.Request) -> http.Outcome needs { std
     .Reply(http.serve_file(std.path.OsPath.from_str(c.web_dir), name, req, http.FileOptions { cache_control: .Some("no-cache") }))
 }
 
-fn reply(move r: http.Response) -> http.Outcome { .Reply((move r).with_header("Cache-Control", "no-store")) }
-
 fn sessions_reply(c: Config, req: http.Request) -> http.Response needs { std.sys.Clock, std.sys.Fs } {
     http.Response.html(200, reader_page(at_home(c), reader_of(req) ?? .Other, now_s()))
 }
 
 fn live_reply() -> http.Response { http.Response.text(200, LIVE_JS.clone()).with_header("Content-Type", "text/javascript; charset=utf-8") }
-
-/// The scheme and host the browser used, also through a proxy. Only shown, never trusted.
-fn address(req: http.Request) -> str {
-    let scheme = req.header("X-Forwarded-Proto") ?? "http"
-    let host = req.header("X-Forwarded-Host") ?? req.header("Host") ?? ""
-    "$scheme://$host"
-}

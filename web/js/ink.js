@@ -1,12 +1,12 @@
 // Red ink, hatching, and pictures printed in dots as fine as the old newspapers' best.
-import { BONE, LIT, PANEL, RED, SOFT } from './look.js'
-import { TAU, canvasOf, clamp, css, drop, ease, mix, random } from './draw.js'
+import { BONE, DIM, EDGE, LIT, PANEL, RED, SOFT } from './look.js'
+import { TAU, canvasOf, clamp, css, drop, ease, mix, parts, random } from './draw.js'
 
 // Prints what `draw` paints as dots: red where it is red, bone elsewhere. What is left clear stays clear.
 const PITCH = 1.35
 export function dots(c, w, h, draw) {
   const tall = PITCH * 0.866, cols = Math.ceil(w / PITCH) * 2, rows = Math.ceil(h / tall)
-  const [, s] = canvasOf(cols, rows, 1)
+  const [, s] = canvasOf(cols, rows, 1, { willReadFrequently: true })
   s.scale(cols / w, rows / h)
   draw(s)
   const d = s.getImageData(0, 0, cols, rows).data
@@ -90,7 +90,8 @@ export function blank(c, w, h, t) {
   hatch(c, w, h, 6, css(LIT))
   const at = (t * 0.55 % 1.6) - 0.3
   const g = c.createLinearGradient(0, h, w, 0)
-  g.addColorStop(clamp(at - 0.25), 'rgba(113,108,98,0)'); g.addColorStop(clamp(at), 'rgba(156,151,139,1)'); g.addColorStop(clamp(at + 0.25), 'rgba(113,108,98,0)')
+  const clear = `rgba(${parts(EDGE)},0)`
+  g.addColorStop(clamp(at - 0.25), clear); g.addColorStop(clamp(at), css(DIM)); g.addColorStop(clamp(at + 0.25), clear)
   hatch(c, w, h, 6, g)
 }
 

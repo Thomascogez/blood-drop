@@ -12,8 +12,13 @@ fn set_query(move s: str) -> Msg { .Query(s) }
 
 fn set_key(move s: str) -> Msg { .Key(s) }
 
+// Across the top of a wide page.
+priv const BRAND: f32 = 158.0
+priv const ADD: f32 = 112.0
+priv const APART: f32 = 20.0
+
 fn brand(mut v: ui.View<Msg>) {
-    v.row("brand", ui.Box { w: .Fixed { pt: 158.0 }, h: .Fixed { pt: 44.0 }, gap: 9.0, align: .Center }) { mut v =>
+    v.row("brand", ui.Box { w: .Fixed { pt: BRAND }, h: .Fixed { pt: 44.0 }, gap: 9.0, align: .Center }) { mut v =>
         picture(mut v, "mark", 24.0, 44.0, NAME)
         v.decorative()
         write(mut v, "name", "blood drop", 30.0, ui.Font.sized(20.0, MONO), bone())
@@ -21,7 +26,6 @@ fn brand(mut v: ui.View<Msg>) {
     }
 }
 
-/// Adds a file. `w` is the button's width.
 fn add_file(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
     v.stack("adding", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
         block(mut v, "add", if s.adding { "adding" } else { "add a file" }, .Fill, h, .PickFile)
@@ -33,12 +37,12 @@ fn header(s: State, p: Plan, mut v: ui.View<Msg>) {
     let search = !s.needs_key()
     // While Bindery looks, the field's lower edge shows it.
     let finding = s.loading && s.list > 0
-    let found = if p.wide { p.room - 158.0 - 20.0 - (if p.low { 132.0 } else { 0.0 }) } else { p.room }
+    let found = if p.wide { p.room - BRAND - APART - (if p.low { APART + ADD } else { 0.0 }) } else { p.room }
     let hint = if s.list > 0 && s.sent.is_empty() && s.total > 1 { "search ${s.total} books" } else { "title or author" }
-    v.row("head", ui.Box { gap: if p.wide { 20.0 } else { 0.0 }, align: .Center, pad: ui.Insets.xy(p.margin, 0.0) }) { mut v =>
+    v.row("head", ui.Box { gap: if p.wide { APART } else { 0.0 }, align: .Center, pad: ui.Insets.xy(p.margin, 0.0) }) { mut v =>
         brand(mut v)
         if p.wide && search { field(mut v, "search", "Search by title or author", s.query, set_query, hint, if finding { found } else { 0.0 }) } else { v.spacer("push", .Fill, .Fixed { pt: 1.0 }) }
-        if !p.wide || p.low { add_file(s, mut v, 112.0, 44.0) }
+        if !p.wide || p.low { add_file(s, mut v, ADD, 44.0) }
     }
     if !p.wide && search {
         v.row("find", ui.Box { pad: ui.Insets { left: p.margin, top: 10.0, right: p.margin, bottom: 0.0 } }) { mut v =>
@@ -71,7 +75,6 @@ fn typed_cover(mut v: ui.View<Msg>, b: shared.Book, w: f32, h: f32) {
     }
 }
 
-/// A book's cover in its own colours.
 fn cover(mut v: ui.View<Msg>, b: shared.Book, w: f32, h: f32) {
     if b.cover { picture(mut v, "art", w, h, (b.id & 0x3FFF_FFFF).to_u32()) } else { typed_cover(mut v, b, w, h) }
 }
@@ -194,8 +197,9 @@ fn no_books(s: State, p: Plan, mut v: ui.View<Msg>) {
             gap(mut v, "s1", 14.0)
             blanks(p, mut v)
         }
-        else if s.books.is_empty() { tell_all(mut v, "empty", if s.sent.is_empty() { "Bindery has no ebooks yet." } else { "No book matches ${s.sent}." }, 18.0, p.room, bone()) }
-        if s.trouble.is_empty() && !s.loading && s.list > 0 && !s.sent.is_empty() && s.books.is_empty() {
+        else if s.sent.is_empty() { tell_all(mut v, "empty", "Bindery has no ebooks yet.", 18.0, p.room, bone()) }
+        else {
+            tell_all(mut v, "empty", "No book matches ${s.sent}.", 18.0, p.room, bone())
             gap(mut v, "s3", 12.0)
             picture(mut v, "seeker", p.room.min(460.0), stage(p) + 20.0, SEEKER)
             v.decorative()

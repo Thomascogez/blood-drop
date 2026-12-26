@@ -103,12 +103,11 @@ test "a link is shown to copy, type and scan once the way in is open" {
     assert !words(phone(s)).contains("COPIED")
 }
 
-test "covers fill the width on every screen" {
+test "covers keep a readable size on every screen" {
     for (w, h, cols) in [(320.0f32, 568.0f32, 3u64), (390.0, 844.0, 3), (768.0, 1024.0, 4), (1280.0, 800.0, 5), (1920.0, 1080.0, 9)] {
-        let p = plan(w, h)
-        assert p.cols == cols
-        let used = p.cell * p.cols.to_f32() + p.between * (p.cols - 1).to_f32()
-        assert (used - p.room).abs() < 0.1
+        let look = seen(opened(), w, h)
+        let first = box_of(look, "Send Book 1, A")
+        assert box_of(look, "Send Book $cols, A").y == first.y && box_of(look, "Send Book ${cols + 1}, A").y > first.y && first.w >= 80.0
     }
 }
 

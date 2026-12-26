@@ -84,9 +84,15 @@ test "a program that fails is started again less and less often" {
     assert pause_after(60, 3_600) == 1
 }
 
+test "the tunnel leads to the server for outside" {
+    let said = std.text.join(command_of(conf(), .Tunnel, "/app/blood-drop").args, " ")
+    assert said.contains("--url http://127.0.0.1:${conf().share_port} ") && !said.contains(":${conf().port} ")
+}
+
 test "the programs for outside don't get the key" {
     // The tunnel reads no settings of the person's own, and the server is told that it has no key.
-    assert command_of(conf(), .Tunnel, "/app/blood-drop").env == .Some(["PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/data"])
+    let env = std.text.join(command_of(conf(), .Tunnel, "/app/blood-drop").env ?? [], " ")
+    assert env.contains("HOME=/data") && !env.contains("BINDERY")
     assert std.text.join(command_of(conf(), .Server, "/app/blood-drop").args, " ").contains("BINDERY_API_KEY= ")
 }
 

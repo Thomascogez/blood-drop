@@ -75,12 +75,11 @@ fn serve_outside(c: Config) needs { std.sys.Host, std.tasks.Tasks } fails { std.
             let server = open_server(4, http.ServerConfig {
                 addr: http.LOOPBACK, port: c.share_port, config: http.Config { max_body: 0, idle_ms: 600_000, write_ms: 600_000 }
             })?
-            provide { Exchange.Outside(c.clone()), http.Ticker.None } { let _ = run_server(move server) }
+            provide { Exchange.Outside(c.clone()), http.Ticker.None } { let _ = run_server(move server, std.sync.Atomic.new<bool>(false)) }
         }
     }
 }
 
-/// The two programs that run while something is shared.
 @derive(Eq, Show, Copy)
 enum Program { Server, Tunnel }
 
@@ -134,6 +133,9 @@ fn forget_programs(c: Config) needs { std.sys.Fs } {
     for p in [Program.Server, .Tunnel] { std.sys.Fs.remove(pid_path(c, p)) ?? () }
 }
 
+/// Where `cloudflared` tells how it is.
+fn metrics_port(c: Config) -> u16 { c.share_port + 1 }
+
 /// A shell that writes down its process id and then becomes the program, which keeps it. The server
 /// is this program, `itself`, without the key it has no use for.
 fn command_of(c: Config, p: Program, itself: str) -> std.sys.Command {
@@ -142,7 +144,7 @@ fn command_of(c: Config, p: Program, itself: str) -> std.sys.Command {
         .Server => ["echo $$$$ > \"$$0\" && export $OUTSIDE=1 BINDERY_API_KEY= && exec \"$$@\"", pid_path(c, p), itself.clone()]
         .Tunnel => [
             "echo $$$$ > \"$$0\" && exec \"$$@\"", pid_path(c, p), c.cloudflared.clone(), "tunnel", "--no-autoupdate"
-            "--url", "http://127.0.0.1:${c.share_port}", "--metrics", "127.0.0.1:${c.share_port + 1}"
+            "--url", "http://127.0.0.1:${c.share_port}", "--metrics", "127.0.0.1:${metrics_port(c)}"
         ]
     }
     std.sys.arg(mut cmd, "-c")
@@ -159,7 +161,7 @@ struct QuickTunnel { hostname: str = "" }
 
 /// What `cloudflared` answers at `path`, if it is well.
 fn ask_tunnel(c: Config, path: str) -> Option<str> needs { http.Client } {
-    let (status, body) = open_url("http://127.0.0.1:${c.share_port + 1}$path", "", 60_000) ?? return .None
+    let (status, body) = open_url("http://127.0.0.1:${metrics_port(c)}$path", "", 60_000) ?? return .None
     let told = read_all(move body, 65_536) ?? return .None
     if status == 200 { .Some(std.bytes.to_str(told) ?? "") } else { .None }
 }

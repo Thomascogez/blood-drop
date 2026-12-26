@@ -4,7 +4,7 @@ namespace server
 /// Between two sweeps, in milliseconds.
 priv const SWEEP_MS: u64 = 600_000
 
-/// Sweeps at start and then every ten minutes.
+/// Sweeps every ten minutes.
 layer Ticker.Sweep(c: Config): http.Ticker needs { std.sys.Clock, std.sys.Fs } {
     fn on_tick(_now_ms: u64) -> http.TickAction {
         sweep(c)
@@ -39,8 +39,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.WorkerLimitEx
             scope {
                 let outside = fork { keep(c, ending, .Server) }
                 let tunnel = fork { keep(c, ending, .Tunnel) }
-                provide { Exchange.Drop(c.clone()), Ticker.Sweep(c) } { broken = !run_server(move server) }
-                ending.store(true, .Release)
+                provide { Exchange.Drop(c.clone()), Ticker.Sweep(c) } { broken = !run_server(move server, ending) }
                 outside.join_ok()
                 tunnel.join_ok()
             }

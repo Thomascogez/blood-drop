@@ -148,7 +148,7 @@ pub fn read_surface_surfaces(handle: u64, mut out: [ui.web.SurfaceWire]) -> u32 
 pub fn app_poll(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
     defer { std.hot.box_put<Page>(handle, move s) }
-    let news = if !s.model.trouble.is_empty() { s.model.trouble.clone() } else if !s.model.notice.is_empty() { s.model.notice.clone() } else { s.model.spoken.clone() }
+    let news = s.model.news()
     if news != s.said {
         s.said = news.clone()
         if !news.is_empty() { s.model.calls.push(shared.Call { id: 0, method: "SAY", path: "", body: news }) }

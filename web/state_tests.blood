@@ -314,3 +314,13 @@ test "stopping a link asks first" {
     // The next one gets another address, so this one must not be shown for it.
     assert s.shares.is_empty() && s.address.is_empty()
 }
+
+test "a screen reader hears what is wrong before what went well" {
+    let s = opened()
+    s.spoken = "Sent"
+    assert s.news() == "Sent"
+    s.notice = "That file is too large"
+    assert s.news() == "That file is too large"
+    s.trouble = "Bindery doesn't answer"
+    assert s.news() == "Bindery doesn't answer"
+}

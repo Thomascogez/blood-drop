@@ -12,7 +12,6 @@ export class Film extends Guest {
     super()
     Object.assign(this, { draw, lasts, rests, onPress: press, from: 0, frames: new Map() })
   }
-  // Has it be at the second `t` now.
   start(t) { this.from = performance.now() - t * 1000 }
 
   press(px, py) {
@@ -33,7 +32,7 @@ export class Film extends Guest {
     if (frame?.t !== t) {
       const [canvas, c] = canvasOf(w, h, scale)
       this.draw(c, w, h, t)
-      if (this.frames.size > 40) this.frames.clear()
+      for (const [size, old] of this.frames) if (old.t !== t) this.frames.delete(size)
       this.frames.set(key, frame = { canvas, t })
     }
     if (moves) soon(1000 / FPS)
