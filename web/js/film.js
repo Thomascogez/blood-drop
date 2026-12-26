@@ -33,6 +33,7 @@ export class Film extends Guest {
       const [canvas, c] = canvasOf(w, h, scale)
       this.draw(c, w, h, t)
       for (const [size, old] of this.frames) if (old.t !== t) this.frames.delete(size)
+      if (this.frames.size > 40) this.frames.delete(this.frames.keys().next().value)
       this.frames.set(key, frame = { canvas, t })
     }
     if (moves) soon(1000 / FPS)

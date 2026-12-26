@@ -32,22 +32,22 @@ export function watch(surface) {
     pointer.x = e.clientX - r.left; pointer.y = e.clientY - r.top; pointer.at = performance.now()
   }
   const there = () => guests.filter(q => q.on)
-  addEventListener('pointermove', e => {
+  // A second finger changes nothing.
+  const listen = (kind, f) => addEventListener(kind, e => { if (e.isPrimary) f(e) }, true)
+  listen('pointermove', e => {
     place(e)
     if (held) { e.stopPropagation(); held.drag() }
     if (there().some(q => q.near(pointer.x, pointer.y))) alone(0)
-  }, true)
-  addEventListener('pointerdown', e => {
+  })
+  listen('pointerdown', e => {
     place(e)
-    if (!held) { // a second finger changes nothing
-      held = there().find(q => q.press(pointer.x, pointer.y)) ?? null
-      if (held) { e.stopPropagation(); e.preventDefault() }
-    }
+    held = there().find(q => q.press(pointer.x, pointer.y)) ?? null
+    if (held) { e.stopPropagation(); e.preventDefault() }
     alone(0)
-  }, true)
-  for (const kind of ['pointerup', 'pointercancel']) addEventListener(kind, e => {
+  })
+  for (const kind of ['pointerup', 'pointercancel']) listen(kind, e => {
     if (!held) return
     e.stopPropagation()
     held.release(); held = null; alone(0)
-  }, true)
+  })
 }

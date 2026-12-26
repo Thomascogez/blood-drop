@@ -43,7 +43,12 @@ export class Actor extends Guest {
     this.eager = eager; this.box = place
     // Small steps, however long the last picture took.
     let left = fresh ? 0.01 : Math.min(0.1, (now - this.drawn) / 1000)
-    if (still.matches) { left = fresh ? 0.01 : 0; Object.assign(this, { mode: kind === 'reading' ? 'read' : 'look', y: 0, vy: 0, wordsTill: 0 }) }
+    if (still.matches) {
+      const moved = fresh || w !== this.w || h !== this.h
+      left = moved ? 0.01 : 0
+      if (moved) this.x = null
+      Object.assign(this, { mode: kind === 'reading' ? 'read' : 'look', y: 0, vy: 0, wordsTill: 0 })
+    }
     for (; left > 0; left -= 1 / 60) this.step(Math.min(left, 1 / 60), w, h)
     this.drawn = now
     if (this.canvas?.width !== Math.round(w * scale) || this.canvas.height !== Math.round(h * scale)) [this.canvas, this.c] = canvasOf(w, h, scale)

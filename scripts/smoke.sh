@@ -19,7 +19,7 @@ up() { for _ in $(seq 50); do curl -fsS "$url/health" > /dev/null 2>&1 && return
 code() { curl -s -o "$work/out" -w '%{http_code}' "$@"; }
 
 docker run -d --name "$name" ${platform:+--platform "$platform"} --add-host host.docker.internal:host-gateway -v "$name:/data" -p "127.0.0.1:$port:3002" \
-    -e BINDERY_URL="http://host.docker.internal:$((port + 1))" "$image" > /dev/null
+    -e CLOUDFLARED=true -e BINDERY_URL="http://host.docker.internal:$((port + 1))" "$image" > /dev/null
 up
 [ "$(code "$url/new")" = 200 ] && [ "$(code "$url/new/assets/surface.wasm")" = 200 ] || fail "the library page is missing"
 [ "$(code -d '{}' "$url/new/api/sessions")" = 403 ] || fail "a request without the header was let in"
@@ -68,7 +68,9 @@ for _ in $(seq 50); do [ "$(away /)" = 000 ] && break; sleep 0.2; done
 # Stopping while something is shared.
 [ "$(code -H 'X-Blood-Drop: 1' -d '{"book_ids":[1],"outside":true}' "$url/new/api/sessions")" = 201 ] || fail "nothing is shared again"
 for _ in $(seq 50); do [ "$(away /)" = 200 ] && break; sleep 0.2; done
+[ "$(away /)" = 200 ] || fail "it isn't shared again"
 own=$(docker exec "$name" hostname -i | awk '{print $1}')
+docker exec "$name" curl -fsS "http://$own:3002/health" > /dev/null || fail "$own isn't its address"
 [ "$(docker exec "$name" curl -s -o /dev/null -w '%{http_code}' "http://$own:3003/" || true)" = 000 ] || fail "other machines reach the server for outside"
 docker stop -t 5 "$name" > /dev/null
 [ "$(docker inspect -f '{{.State.ExitCode}}' "$name")" = 0 ] || fail "it doesn't stop cleanly"

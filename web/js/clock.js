@@ -10,7 +10,10 @@ function clock() {
       if (planned && due <= at) return
       clearTimeout(planned)
       due = at
-      planned = setTimeout(() => { planned = 0; requestAnimationFrame(draw) }, ms)
+      planned = setTimeout(() => {
+        due = 0 // nothing is earlier than the next frame
+        requestAnimationFrame(() => { planned = 0; draw() })
+      }, ms)
     },
   }
 }

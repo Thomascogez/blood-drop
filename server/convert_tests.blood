@@ -101,7 +101,9 @@ test "a book with too many files for a Kindle isn't converted" {
         let names: Vec<str> = []
         for i in 0..10_001u64 { names.push("$i") }
         let id = put_book("a.epub", names)?
-        if get(conf(), id) is .Some(s) { assert (try { convert(conf(), s, s.files[0], .Mobi)?; false } catch { e => e == ConvertError.TooLarge }) }
+        let there = get(conf(), id)
+        assert there is .Some(_)
+        if there is .Some(s) { assert (try { convert(conf(), s, s.files[0], .Mobi)?; false } catch { e => e == ConvertError.TooLarge }) }
         assert runs() == 0
     }
 }
@@ -136,7 +138,9 @@ test "converted copies count towards the total" {
         let id = put_book("a.epub", ["a.html"])?
         let before = used(conf())
         let c = conf()
-        if get(c, id) is .Some(s) {
+        let there = get(c, id)
+        assert there is .Some(_)
+        if there is .Some(s) {
             convert(c, s, s.files[0], .Kepub)?
             assert used(c) == before + 4
             // With no room left, the copy isn't kept.

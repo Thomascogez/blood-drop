@@ -35,11 +35,12 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.WorkerLimitEx
             clear_work(c)
             forget_programs(c)
             std.sys.Stdio.eprintln("Blood Drop listens on port ${c.port}.")
-            let ending: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
+            let home = server.handle.share()
+            defer home.release()
             scope {
-                let outside = fork { keep(c, ending, .Server) }
-                let tunnel = fork { keep(c, ending, .Tunnel) }
-                provide { Exchange.Drop(c.clone()), Ticker.Sweep(c) } { broken = !run_server(move server, ending) }
+                let outside = fork { keep(c, home, .Server) }
+                let tunnel = fork { keep(c, home, .Tunnel) }
+                provide { Exchange.Drop(c.clone()), Ticker.Sweep(c) } { broken = !run_server(move server) }
                 outside.join_ok()
                 tunnel.join_ok()
             }
