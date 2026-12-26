@@ -77,7 +77,8 @@ pub fn library_page() -> html.Html {
     #surface canvas, #access, #access-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
     :is(#access, #access-overlay) input { background: transparent; border: 0; border-radius: 0; padding: 0 12px; font: 16px system-ui, sans-serif; color: #111; caret-color: #dc1f3a; box-sizing: border-box; outline-offset: -2px }
     :is(#access, #access-overlay) button { background: none; border: 0; color: transparent }
-    :is(#access, #access-overlay) :focus-visible { outline: 2px solid #111 !important; outline-offset: -2px !important }
+    :is(#access, #access-overlay):not(.pointer-focus) :focus-visible { outline: 2px solid #111 !important; outline-offset: -2px !important }
+    #surface:focus { outline: none }
     #error, noscript { position: relative; display: block; margin: 0; padding: 16px; font: 16px system-ui, sans-serif }
     #error[hidden] { display: none }
     </style></head>

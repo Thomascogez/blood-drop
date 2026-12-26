@@ -1,0 +1,9 @@
+*
+!workspace.blood
+!package.lock
+!shared
+!server
+!web
+!scripts
+!THIRD-PARTY.md
+**/.blood

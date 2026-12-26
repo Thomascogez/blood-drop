@@ -1,0 +1,48 @@
+#!/bin/sh
+# Tries an image for real: smoke.sh IMAGE [PLATFORM]. Needs docker, curl and python3.
+set -eu
+image=$1
+platform=${2:-}
+here=$(cd "$(dirname "$0")" && pwd)
+name=blood-drop-smoke-$$
+port=$((20000 + $$ % 20000))
+key=smoke-key
+work=$(mktemp -d)
+python3 "$here/stub_bindery.py" $((port + 1)) $key &
+stub=$!
+docker volume create "$name" > /dev/null
+clean() { docker rm -f "$name" > /dev/null 2>&1 || true; docker volume rm "$name" > /dev/null 2>&1 || true; kill $stub 2> /dev/null; wait $stub 2> /dev/null || true; rm -rf "$work"; }
+trap clean EXIT
+url=http://127.0.0.1:$port
+fail() { echo "FAIL $1"; docker logs "$name" 2>&1 | tail -5; exit 1; }
+up() { for _ in $(seq 50); do curl -fsS "$url/health" > /dev/null 2>&1 && return; sleep 0.2; done; fail "it doesn't start"; }
+code() { curl -s -o "$work/out" -w '%{http_code}' "$@"; }
+
+docker run -d --name "$name" ${platform:+--platform "$platform"} --add-host host.docker.internal:host-gateway -v "$name:/data" -p "127.0.0.1:$port:3002" \
+    -e BINDERY_URL="http://host.docker.internal:$((port + 1))" "$image" > /dev/null
+up
+[ "$(code "$url/new")" = 200 ] && [ "$(code "$url/new/assets/surface.wasm")" = 200 ] || fail "the library page is missing"
+[ "$(code -d '{}' "$url/new/api/sessions")" = 403 ] || fail "a request without the header was let in"
+[ "$(code -H 'X-Blood-Drop: 1' -d '{"key":"wrong"}' "$url/new/api/key")" = 400 ] || fail "a wrong key was saved"
+[ "$(code -H 'X-Blood-Drop: 1' -d "{\"key\":\"$key\"}" "$url/new/api/key")" = 204 ] || fail "the key wasn't saved"
+[ "$(code -H 'X-Blood-Drop: 1' -d '{"book_ids":[1],"upload_ids":[]}' "$url/new/api/sessions")" = 201 ] || fail "no session: $(cat "$work/out")"
+id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$work/out")
+
+docker restart "$name" > /dev/null
+up
+code -A 'Kobo Touch' "$url/" > /dev/null
+grep -q "/join/$id" "$work/out" || fail "the session didn't survive a restart"
+
+link() { code -A "$1" "$url/join/$id" > /dev/null; sed -n 's/.*href="\(\/join\/[^"]*\/0\/[^"]*\)".*/\1/p' "$work/out"; }
+kobo=$(link 'Kobo Touch')
+case $kobo in *.kepub.epub) ;; *) fail "Kobo's link is $kobo" ;; esac
+[ "$(code -A 'Kobo Touch' "$url$kobo")" = 200 ] || fail "no kepub: $(cat "$work/out")"
+python3 -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; assert any(b"koboSpan" in z.read(n) for n in z.namelist())' "$work/out" || fail "the kepub is broken"
+kindle=$(link Kindle)
+case $kindle in *.mobi) ;; *) fail "Kindle's link is $kindle" ;; esac
+[ "$(code -A Kindle "$url$kindle")" = 200 ] || fail "no mobi: $(cat "$work/out")"
+[ "$(dd if="$work/out" bs=1 skip=60 count=8 2> /dev/null)" = BOOKMOBI ] || fail "the mobi is broken"
+[ "$(docker exec "$name" id -u)" = 1000 ] || fail "it runs as root"
+docker stop -t 5 "$name" > /dev/null
+[ "$(docker inspect -f '{{.State.ExitCode}}' "$name")" = 0 ] || fail "it doesn't stop cleanly"
+echo "ok $image ${platform:-}"
