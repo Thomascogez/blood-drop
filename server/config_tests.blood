@@ -1,0 +1,46 @@
+namespace server
+
+test "settings have defaults" {
+    provide { std.sys.Env.Test } {
+        let c = Config.load()?
+        assert c.port == 3002 && c.data_dir == "/data"
+        assert c.bindery_url == "http://localhost:8787"
+        assert c.session_ttl_s == 86_400 && c.max_books == 20
+        assert c.max_file == 209_715_200 && c.max_total == 2_147_483_648
+    }
+}
+
+test "settings come from the environment" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("PORT", "8080")
+        std.sys.Env.Test.set("BINDERY_URL", "http://bindery:8787/")
+        std.sys.Env.Test.set("SESSION_HOURS", "2")
+        std.sys.Env.Test.set("MAX_FILE_MB", "10")
+        let c = Config.load()?
+        assert c.port == 8080 && c.bindery_url == "http://bindery:8787"
+        assert c.session_ttl_s == 7_200 && c.max_file == 10_485_760
+    }
+}
+
+test "a setting that can't be read is refused by name" {
+    for (name, value) in [("PORT", "80a"), ("PORT", "70000"), ("PORT", "0"), ("MAX_BOOKS", "-1"), ("MAX_TOTAL_MB", "18446744073709551615"), ("BINDERY_URL", "bindery:8787")] {
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set(name, value)
+            let named = try { let _ = Config.load()?; "" } catch { ConfigError { name: n, .. } => n }
+            assert named == name
+        }
+    }
+}
+
+test "the environment's key wins over the saved one" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let c = Config.load()?
+        assert read_key(c) == .None
+        save_key(c, "saved")?
+        assert read_key(c) == .Some("saved")
+        std.sys.Env.Test.set("BINDERY_API_KEY", "from-env")
+        assert read_key(c) == .Some("from-env")
+        std.sys.Env.Test.set("BINDERY_API_KEY", "")
+        assert read_key(c) == .Some("saved")
+    }
+}

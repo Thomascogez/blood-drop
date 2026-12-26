@@ -1,0 +1,28 @@
+/// What the library page and the server say to each other, as JSON.
+namespace shared
+
+/// One book of the library. `format` is its file's extension in capitals, such as `EPUB`.
+@derive(std.Json, Eq, Show)
+pub struct Book { pub id: u64, pub title: str, pub author: str, pub format: str, pub cover: bool }
+
+/// `total` counts every book the search found, not only those in `items`.
+@derive(std.Json, Eq, Show)
+pub struct BookPage { pub items: Vec<Book>, pub total: u64, pub next_offset: Option<u64> }
+
+/// `created_at` is in Unix seconds.
+@derive(std.Json, Eq, Show)
+pub struct SessionSummary { pub id: str, pub created_at: u64, pub books: u64 }
+
+@derive(std.Json, Eq, Show)
+pub struct CreateSession { pub book_ids: Vec<u64> = [], pub upload_ids: Vec<str> = [] }
+
+/// A file added by hand, waiting for its session.
+@derive(std.Json, Eq, Show)
+pub struct Upload { pub id: str, pub name: str }
+
+/// `bindery` is `ok`, `no_key`, `bad_key` or `down`.
+@derive(std.Json, Eq, Show)
+pub struct Status { pub bindery: str, pub reader_url: str }
+
+@derive(std.Json, Eq, Show)
+pub struct Problem { pub message: str }

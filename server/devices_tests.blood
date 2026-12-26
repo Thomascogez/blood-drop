@@ -1,0 +1,41 @@
+namespace server
+
+test "readers are recognised and phones are not" {
+    assert detect("Mozilla/5.0 (Linux; Kobo Touch 4.39)") == .Some(.Kobo)
+    assert detect("kindle browser") == .Some(.Kindle)
+    assert detect("Mozilla/5.0 Tolino/1.0") == .Some(.Tolino)
+    assert detect("eReader/1.0 (Model X)") == .Some(.Other)
+    assert detect("Mozilla/5.0 Chrome/120 Safari/537.36") == .None
+    assert detect("") == .None
+}
+
+test "names fit the reader" {
+    assert name_for(.Kobo, "L'Étranger.epub", true) == "L'Étranger.kepub.epub"
+    assert name_for(.Kobo, "a.kepub.epub", true) == "a.kepub.epub"
+    assert name_for(.Kobo, "a.epub", false) == "a.epub"
+    assert name_for(.Kindle, "L'Étranger.epub", true) == "L'_tranger.mobi"
+    assert name_for(.Kindle, "Tome 1.mobi", false) == "Tome_1.mobi"
+    assert name_for(.Tolino, "L'Étranger.epub", false) == "L'Étranger.epub"
+}
+
+test "a safe name is one plain part of a path" {
+    assert safe_name("../../etc/pa\nss.epub") == "pass.epub"
+    assert safe_name("C:\\books\\a.epub") == "a.epub"
+    assert safe_name("L'Étranger.epub") == "L'Étranger.epub"
+    for bad in ["", "   ", ".", "..", "a/", "\n"] { assert safe_name(bad) == "book" }
+}
+
+test "each reader opens its own formats" {
+    let all: Vec<str> = ["epub", "pdf", "mobi", "azw3", "cbz", "cbr", "txt"]
+    assert all.filter { e => opens(.Kobo, e) } == ["epub", "pdf", "mobi", "cbz", "cbr", "txt"]
+    assert all.filter { e => opens(.Kindle, e) } == ["mobi", "azw3", "txt"]
+    assert all.filter { e => opens(.Tolino, e) } == ["epub", "pdf", "txt"]
+    assert all.filter { e => opens(.Other, e) } == all
+}
+
+test "an extension is the last part, in lower case" {
+    assert ext_of("Tome 1.EPUB") == "epub"
+    assert ext_of("a.kepub.epub") == "epub"
+    assert ext_of("noext") == ""
+    assert ext_of(".epub") == ""
+}

@@ -1,0 +1,64 @@
+/// Settings from the environment, and the Bindery key the user saves from the page.
+namespace server
+
+pub struct Config {
+    /// Without a slash at the end.
+    pub bindery_url: str
+    pub port: u16
+    pub data_dir: str
+    pub session_ttl_s: u64
+    pub max_books: u64
+    /// Bytes in one file, and in every session together.
+    pub max_file: u64
+    pub max_total: u64
+}
+
+@derive(Show)
+pub struct ConfigError { pub name: str, pub value: str }
+
+priv const MB: u64 = 1_048_576
+
+pub fn Config.load() -> Config needs { std.sys.Env } fails { ConfigError } {
+    let url = setting("BINDERY_URL", "http://localhost:8787")
+    while url.ends_with("/") { url = url[0..url.len() - 1].clone() }
+    if !url.starts_with("http://") && !url.starts_with("https://") { fail ConfigError { name: "BINDERY_URL", value: url.clone() } }
+    Config {
+        bindery_url: url
+        port: number("PORT", 3002, 65_535)?.to_u16()
+        data_dir: setting("DATA_DIR", "/data")
+        session_ttl_s: number("SESSION_HOURS", 24, 8_760)? * 3_600
+        max_books: number("MAX_BOOKS", 20, 1_000)?
+        max_file: number("MAX_FILE_MB", 200, 1_048_576)? * MB
+        max_total: number("MAX_TOTAL_MB", 2_048, 1_048_576)? * MB
+    }
+}
+
+/// The variable `name`, or `usual` when it is unset or empty.
+fn setting(name: str, usual: str) -> str needs { std.sys.Env } {
+    let v = std.sys.Env.var(name) ?? ""
+    if v.is_empty() { usual.clone() } else { v }
+}
+
+/// The variable `name` as a number from 1 to `most`.
+fn number(name: str, usual: u64, most: u64) -> u64 needs { std.sys.Env } fails { ConfigError } {
+    let text = setting(name, "$usual")
+    let n = std.num.parse_u64(text) ?? 0
+    if n == 0 || n > most { fail ConfigError { name: name.clone(), value: text } }
+    n
+}
+
+fn key_path(c: Config) -> str { "${c.data_dir}/bindery-key" }
+
+/// The key for Bindery: `BINDERY_API_KEY` if set, or else the saved one.
+pub fn read_key(c: Config) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let given = setting("BINDERY_API_KEY", "")
+    if !given.is_empty() { return .Some(given) }
+    let saved = (std.sys.Fs.read_text(key_path(c)) ?? "").trim()
+    if saved.is_empty() { .None } else { .Some(saved) }
+}
+
+/// Saves `key` in a file only this user can read (`Fs.write` creates files with mode 0600).
+pub fn save_key(c: Config, key: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(c.data_dir)?
+    std.sys.Fs.write(key_path(c), std.bytes.of_str(key))?
+}
