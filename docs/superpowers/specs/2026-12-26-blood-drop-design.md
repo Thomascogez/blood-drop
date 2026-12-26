@@ -187,3 +187,15 @@ On Umbrel, the key has to be entered by the user once. **(call)** The library pa
 ## Left to the builder
 
 Code layout, exact JSON shapes, visual details, wording, and how background work is scheduled.
+
+## Look
+
+Asked for by the user on 2026-12-26: take the style from blood-lang.org. Reference: `docs/look.png`. This replaces following the device's light or dark setting: the library page is always dark, like the site.
+
+- **Colours:** ground `#0a0a0a`, panel `#151412`, rule `#262626`, text `#f2f2f2`, quieter text `#a2a2a2`, one accent `#dc1f3a` (pressed `#f4475f`). Text on red is `#0a0a0a`.
+- **Type:** OpenMono for everything, bold only on red. Anton for the wordmark only. Both are under the SIL Open Font License and live in `web/fonts`.
+- **Shape:** square corners, no shadows. The drop from the site beside the wordmark.
+- **A picked book** has its title stamped: bold capitals on a rough red block. This replaces the checkbox, whose check mark isn't drawn in browsers. For screen readers the row is still a switch, named by title and author.
+- **Words:** short and lower case, except the button ("DROP 2 BOOKS") and stamps.
+- **Reader pages** stay black on white for e-ink, with the same words and square shapes, and no web fonts or red.
+- Blood measures text slightly too narrow, so give text boxes a `Fill` or fixed width, never `Hug`. Plain text has no background of its own.

@@ -7,14 +7,17 @@ import {
 
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
 
+// blood-drop: the typefaces of blood-lang.org. `mono` is the text face, `tabularMono` its bold, and
+// `bold` the wordmark. Blood lays both mono faces out at 0.6 em a character, which OpenMono matches.
+const TEXT = '"OpenMono",ui-monospace,Menlo,monospace'
 const FACES = {
-  [FACE.regular]: '400 {s}px system-ui,sans-serif',
-  [FACE.medium]: '500 {s}px system-ui,sans-serif',
-  [FACE.semibold]: '600 {s}px system-ui,sans-serif',
-  [FACE.bold]: '700 {s}px system-ui,sans-serif',
-  [FACE.mono]: '400 {s}px ui-monospace,SFMono-Regular,Menlo,monospace',
-  [FACE.light]: '300 {s}px system-ui,sans-serif',
-  [FACE.tabularMono]: '400 {s}px ui-monospace,SFMono-Regular,Menlo,monospace',
+  [FACE.regular]: `400 {s}px ${TEXT}`,
+  [FACE.medium]: `400 {s}px ${TEXT}`,
+  [FACE.semibold]: `700 {s}px ${TEXT}`,
+  [FACE.bold]: '400 {s}px "Anton",Impact,sans-serif',
+  [FACE.mono]: `400 {s}px ${TEXT}`,
+  [FACE.light]: `400 {s}px ${TEXT}`,
+  [FACE.tabularMono]: `700 {s}px ${TEXT}`,
 }
 
 export const load = async path => {
