@@ -14,6 +14,8 @@ priv const SESSIONS: u32 = 10
 priv const CREATE: u32 = 11
 priv const DELETE: u32 = 12
 priv const UPLOAD: u32 = 13
+priv const LIBRARY: u32 = 14
+priv const ASSET: u32 = 15
 
 /// The largest body of any request but an added file.
 priv const SMALL_BODY: u64 = 65_536
@@ -57,6 +59,8 @@ pub layer Exchange.Drop(move c: Config): http.Exchange needs { Downloads, http.C
         b.add_with_plan(.Get, "/join", JOIN, .Worker {})?
         b.add_with_plan(.Get, "/join/{session}", SESSION, .Worker {})?
         b.add_with_plan(.Get, "/join/{session}/{file}/{name}", FILE, .Worker {})?
+        b.add_with_plan(.Get, "/new", LIBRARY, .Discard)?
+        b.add_with_plan(.Get, "/new/assets/{name}", ASSET, .Worker {})?
         b.add_with_plan(.Get, "/new/api/status", STATUS, .Worker {})?
         b.add_with_plan(.Post, "/new/api/key", KEY_SAVE, .Worker { max_bytes: .Some(SMALL_BODY) })?
         b.add_with_plan(.Get, "/new/api/books", BOOKS, .Worker {})?
@@ -111,6 +115,9 @@ fn answer(c: Config, meta: http.RequestMeta, req: http.Request) -> http.Outcome
             .None => reply(ended_reply())
         }
         FILE => download(c, meta, req)
+        LIBRARY => reply(http.Response.html(200, library_page()))
+        // The browser asks each time whether its copy is still good, so an update shows at once.
+        ASSET => .Reply(http.serve_file(std.path.OsPath.from_str(c.web_dir), req.param(0) ?? "", req, http.FileOptions { cache_control: .Some("no-cache") }))
         STATUS => reply(status_reply(c, req))
         KEY_SAVE => reply(key_reply(c, req))
         BOOKS => reply(books_reply(c, req))

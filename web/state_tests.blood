@@ -1,0 +1,243 @@
+namespace web
+
+/// Sends `m` and returns the messages it asked to have later.
+fn tell(mut s: State, move m: Msg) -> Vec<Msg> {
+    let cmds = on(mut s, move m, ui.Cmds.new<Msg>())
+    let later: Vec<Msg> = []
+    cmds.drain { move e => if e is .After { msg, .. } { later.push(msg.clone()) } }
+    later
+}
+
+/// Takes the calls waiting to be made.
+fn taken(mut s: State) -> Vec<shared.Call> {
+    let calls = s.calls.clone()
+    s.calls.clear()
+    calls
+}
+
+fn answer(mut s: State, call: shared.Call, status: u64, body: str) { let _ = tell(mut s, .Replied(shared.Reply { id: call.id, status, body: body.clone() })) }
+
+fn problem(text: str) -> str { std.json.encode<shared.Problem>(shared.Problem { message: text.clone() }) }
+
+fn page(first: u64, count: u64, next: Option<u64>) -> str {
+    let items = [shared.Book { id: i, title: "Book $i", author: "A", format: "EPUB", cover: i % 2 == 0 } for i in first..first + count]
+    std.json.encode<shared.BookPage>(shared.BookPage { items, total: 120, next_offset: next })
+}
+
+/// A page that is open, with books 1 to 50 of 120 and no session.
+fn opened() -> State {
+    let s = State { reduced: true }
+    let _ = tell(mut s, .Replied(shared.Reply { id: 0, status: 0, body: "" }))
+    for c in taken(mut s) {
+        if c.path == "/new/api/status" { answer(mut s, c, 200, r#"{"bindery":"ok","reader_url":"http://umbrel.local:3002","max_books":20}"#) }
+        else if c.path == "/new/api/sessions" { answer(mut s, c, 200, "[]") }
+        else { answer(mut s, c, 200, page(1, 50, .Some(50))) }
+    }
+    s
+}
+
+test "opening asks for the status, the sessions and the books" {
+    let s = State {}
+    assert s.calls.is_empty()
+    let _ = tell(mut s, .Replied(shared.Reply { id: 0, status: 0, body: "" }))
+    assert taken(mut s).map({ c => "${c.method} ${c.path}" }) == ["GET /new/api/status", "GET /new/api/sessions", "GET /new/api/books?offset=0&q="]
+    let s = opened()
+    assert s.books.len() == 50 && s.total == 120 && s.reader_url == "http://umbrel.local:3002"
+}
+
+test "typing waits, then asks once, and only the newest answer counts" {
+    let s = opened()
+    let first = tell(mut s, .Query("ca"))
+    let second = tell(mut s, .Query("camus & é"))
+    for m in first { let _ = tell(mut s, m.clone()) }
+    assert taken(mut s).is_empty()
+    for m in second { let _ = tell(mut s, m.clone()) }
+    let calls = taken(mut s)
+    assert calls.len() == 1 && calls[0].path == "/new/api/books?offset=0&q=camus%20%26%20%C3%A9"
+    for m in tell(mut s, .Query("zola")) { let _ = tell(mut s, m.clone()) }
+    let newer = taken(mut s)
+    answer(mut s, newer[0], 200, page(80, 1, .None))
+    answer(mut s, calls[0], 200, page(90, 5, .None))
+    assert s.books.map({ b => b.id }) == [80]
+}
+
+test "more books follow the ones shown, one page at a time" {
+    let s = opened()
+    let list = s.list
+    let _ = tell(mut s, .More)
+    let _ = tell(mut s, .More)
+    let calls = taken(mut s)
+    assert calls.len() == 1 && calls[0].path == "/new/api/books?offset=50&q="
+    answer(mut s, calls[0], 200, page(51, 50, .Some(100)))
+    assert s.books.len() == 100 && s.books[50].id == 51 && s.list == list
+    // Not while a new search waits to be sent.
+    let _ = tell(mut s, .Query("x"))
+    let _ = tell(mut s, .More)
+    assert taken(mut s).is_empty()
+}
+
+test "a new search starts at the top and keeps what is picked" {
+    let s = opened()
+    let list = s.list
+    let _ = tell(mut s, .Window(30))
+    let _ = tell(mut s, .Toggle(3))
+    let _ = tell(mut s, .Toggle(4))
+    for m in tell(mut s, .Query("x")) { let _ = tell(mut s, m.clone()) }
+    answer(mut s, taken(mut s)[0], 200, page(80, 1, .None))
+    assert s.first == 0 && s.list != list
+    assert s.count() == 2 && s.label() == "DROP 2 BOOKS"
+    let _ = tell(mut s, .Toggle(3))
+    assert s.label() == "DROP 1 BOOK"
+    let _ = tell(mut s, .Toggle(4))
+    assert s.label() == "PICK A BOOK"
+}
+
+test "a session holds no more than its limit" {
+    let s = opened()
+    for i in 1..21u64 { let _ = tell(mut s, .Toggle(i)) }
+    assert s.count() == 20 && s.notice.is_empty()
+    let _ = tell(mut s, .Toggle(21))
+    assert s.count() == 20 && s.notice == "A session holds up to 20 books."
+    let _ = tell(mut s, .PickFile)
+    assert taken(mut s).is_empty()
+    let _ = tell(mut s, .Toggle(1))
+    assert s.count() == 19 && s.notice.is_empty()
+}
+
+test "dropping sends the books once" {
+    let s = opened()
+    let _ = tell(mut s, .Create)
+    assert taken(mut s).is_empty()
+    let _ = tell(mut s, .Toggle(3))
+    let _ = tell(mut s, .Create)
+    let _ = tell(mut s, .Create)
+    let calls = taken(mut s)
+    assert calls.len() == 1 && calls[0].method == "POST" && calls[0].path == "/new/api/sessions"
+    assert calls[0].body == "{\"book_ids\":[3],\"upload_ids\":[]}"
+    assert !s.ready() && s.label() == "DROPPING"
+    answer(mut s, calls[0], 201, r#"{"id":"s1","ago":"Just now","books":1}"#)
+    assert s.count() == 0 && s.sessions.len() == 1 && s.sessions[0].id == "s1"
+    assert s.notice == "Ready. On your reader, open http://umbrel.local:3002"
+}
+
+test "a failed drop keeps the books and says why" {
+    let s = opened()
+    let _ = tell(mut s, .Toggle(3))
+    let _ = tell(mut s, .Create)
+    answer(mut s, taken(mut s)[0], 409, problem("Book 3: Bindery no longer has its file."))
+    assert s.count() == 1 && s.ready() && s.sessions.is_empty()
+    assert s.notice == "Book 3: Bindery no longer has its file."
+    let _ = tell(mut s, .Toggle(4))
+    assert s.notice.is_empty()
+}
+
+test "the drop falls, waits for the answer, and comes back glad or sad" {
+    for (status, mood) in [(201u64, Mood.Glad), (500u64, Mood.Sad)] {
+        let s = opened()
+        let _ = tell(mut s, .Toggle(3))
+        let next = tell(mut s, .Create)
+        let call = taken(mut s)[0]
+        assert s.drop.mood == .Fall
+        for _ in 0..40u64 { if next.len() > 0 { next = tell(mut s, next[0].clone()) } }
+        assert s.drop.mood == .Gone && screen_text(s) == "..."
+        let next = tell(mut s, .Replied(shared.Reply { id: call.id, status, body: r#"{"id":"s1","ago":"Just now","books":1}"# }))
+        for _ in 0..12u64 { next = tell(mut s, next[0].clone()) }
+        assert s.drop.mood == mood && screen_text(s) == (if status == 201 { "READY" } else { "OOPS" })
+    }
+}
+
+test "without a key the page asks for one" {
+    let s = opened()
+    for state in ["no_key", "bad_key"] {
+        let _ = tell(mut s, .Retry)
+        answer(mut s, taken(mut s)[0], 200, "{\"bindery\":\"$state\",\"reader_url\":\"http://a\",\"max_books\":20}")
+        assert s.needs_key()
+    }
+    let _ = tell(mut s, .SaveKey)
+    assert taken(mut s).is_empty()
+    let _ = tell(mut s, .Key("k\"3y"))
+    let _ = tell(mut s, .SaveKey)
+    let _ = tell(mut s, .SaveKey)
+    let calls = taken(mut s)
+    assert calls.len() == 1 && calls[0].path == "/new/api/key" && calls[0].body == r#"{"key":"k\"3y"}"#
+    answer(mut s, calls[0], 400, problem("Bindery refused this key"))
+    assert s.needs_key() && s.notice == "Bindery refused this key" && s.key == "k\"3y"
+    let _ = tell(mut s, .SaveKey)
+    answer(mut s, taken(mut s)[0], 204, "")
+    assert !s.needs_key() && s.key.is_empty() && s.notice.is_empty()
+    assert taken(mut s).map({ c => c.path.clone() }) == ["/new/api/status", "/new/api/sessions", "/new/api/books?offset=0&q="]
+}
+
+test "when the books can't be had, the page says so and can try again" {
+    let s = opened()
+    let _ = tell(mut s, .Retry)
+    let calls = taken(mut s)
+    answer(mut s, calls[1], 200, r#"[{"id":"s1","ago":"1 hour ago","books":2}]"#)
+    answer(mut s, calls[2], 502, problem("Can't reach Bindery at http://b"))
+    assert s.trouble == "Can't reach Bindery at http://b" && s.sessions.len() == 1
+    let _ = tell(mut s, .More)
+    assert taken(mut s).is_empty()
+    let _ = tell(mut s, .Retry)
+    answer(mut s, taken(mut s)[2], 200, page(1, 2, .None))
+    assert s.trouble.is_empty() && s.books.len() == 2
+}
+
+test "answers that aren't the server's own are explained" {
+    for (status, body, told) in [
+        (0u64, "", "Blood Drop can't be reached."),
+        (200u64, "<html>login</html>", "Something went wrong. Reload the page."),
+        (500u64, "<html>", "Something went wrong. Reload the page."),
+    ] {
+        let s = opened()
+        let _ = tell(mut s, .Retry)
+        answer(mut s, taken(mut s)[2], status, body)
+        assert s.trouble == told
+    }
+}
+
+test "a file added by hand goes with the books" {
+    let s = opened()
+    let _ = tell(mut s, .PickFile)
+    let _ = tell(mut s, .PickFile)
+    let calls = taken(mut s)
+    assert calls.len() == 1 && calls[0].method == "PICK_FILE" && calls[0].path == "/new/api/uploads"
+    answer(mut s, calls[0], 201, r#"{"id":"u1","name":"a.epub"}"#)
+    assert s.count() == 1 && s.label() == "DROP 1 BOOK"
+    for (status, body, told) in [(204u64, "", ""), (413u64, "Too large", "This file is too large."), (415u64, problem("No."), "No.")] {
+        let _ = tell(mut s, .PickFile)
+        answer(mut s, taken(mut s)[0], status, body)
+        assert s.count() == 1 && s.notice == told
+    }
+    let _ = tell(mut s, .Create)
+    assert taken(mut s)[0].body == "{\"book_ids\":[],\"upload_ids\":[\"u1\"]}"
+    let s = opened()
+    let _ = tell(mut s, .PickFile)
+    answer(mut s, taken(mut s)[0], 201, r#"{"id":"u1","name":"a.epub"}"#)
+    let _ = tell(mut s, .DropUpload("u1"))
+    assert s.count() == 0
+}
+
+test "deleting takes the session away once the server has" {
+    let s = opened()
+    let _ = tell(mut s, .Retry)
+    answer(mut s, taken(mut s)[1], 200, r#"[{"id":"s1","ago":"1 hour ago","books":2},{"id":"s2","ago":"1 hour ago","books":1}]"#)
+    let _ = tell(mut s, .Delete("s1"))
+    let call = taken(mut s)[0]
+    assert call.method == "DELETE" && call.path == "/new/api/sessions/s1" && s.sessions.len() == 2
+    answer(mut s, call, 204, "")
+    assert s.sessions.len() == 1 && s.sessions[0].id == "s2"
+    let _ = tell(mut s, .Delete("s2"))
+    answer(mut s, taken(mut s)[0], 0, "")
+    assert s.sessions.len() == 1 && s.notice == "Blood Drop can't be reached."
+}
+
+test "with reduced motion the drop rests and titles stand still" {
+    let s = opened()
+    assert tell(mut s, .Toggle(3)).len() == 1
+    assert s.drop.passing.is_empty()
+    let lively = State {}
+    let _ = tell(mut lively, .Replied(shared.Reply { id: 0, status: 0, body: "" }))
+    answer(mut lively, taken(mut lively)[2], 200, page(1, 5, .None))
+    let _ = tell(mut lively, .Toggle(3))
+    assert screen_text(lively) == "Book 3"
+}

@@ -860,7 +860,7 @@ export async function start(opts = {}) {
     failRuntime(err, true)
   }
   const [wasmRes, renRes] = await Promise.allSettled([
-    load('surface.wasm').then(r => r.arrayBuffer()),
+    load(new URL('surface.wasm', import.meta.url)).then(r => r.arrayBuffer()), // blood-drop: beside this script, not the page
     renderer(back, onDeviceLost, overlayBack),
   ])
   let destroyRenderer = renRes.status === 'fulfilled' ? renRes.value[2] : () => {}
@@ -1104,7 +1104,7 @@ export async function start(opts = {}) {
     pump = attach(ui, () => send(), () => {
       if (!lastFrame || tornDown || ui.dead) return
       paint(lastFrame)
-    })
+    }, text => announcer.announce(text))
     const touch = touchScroll(
       (e, dy) => dispatchScroll(readPoint(e), 0, clampI32(dy * 16)),
       () => { releasePointer(); send(ev.cancel) },

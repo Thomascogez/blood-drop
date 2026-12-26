@@ -29,7 +29,7 @@ fn status_reply(c: Config, req: http.Request) -> http.Response needs { http.Clie
     let bindery = if library_of(c) is .Some(b) {
         try { b.check()?; "ok" } catch { e => if e == .BadKey { "bad_key" } else { "down" } }
     } else { "no_key" }
-    http.Response.json<shared.Status>(200, shared.Status { bindery, reader_url: address(req) })
+    http.Response.json<shared.Status>(200, shared.Status { bindery, reader_url: address(req), max_books: c.max_books })
 }
 
 /// Tries the new key on Bindery, and keeps it only if it works.
@@ -77,15 +77,18 @@ fn cover_reply(c: Config, req: http.Request) -> http.Response needs { http.Clien
     }
 }
 
-fn summary(s: Session) -> shared.SessionSummary { shared.SessionSummary { id: s.id.clone(), created_at: s.created_at, books: s.files.len() } }
+fn summary(s: Session, now: u64) -> shared.SessionSummary {
+    shared.SessionSummary { id: s.id.clone(), ago: ago(now.saturating_sub(s.created_at)), books: s.files.len() }
+}
 
 fn sessions_list_reply(c: Config) -> http.Response needs { std.sys.Clock, std.sys.Fs } {
-    http.Response.json<Vec<shared.SessionSummary>>(200, list(c).map({ s => summary(s) }))
+    let now = now_s()
+    http.Response.json<Vec<shared.SessionSummary>>(200, list(c).map({ s => summary(s, now) }))
 }
 
 fn create_reply(c: Config, req: http.Request) -> http.Response needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, Turn } {
     let wanted = try { std.json.decode<shared.CreateSession>(std.bytes.to_str(req.body_bytes())?)? } catch { std.Malformed { .. } | std.json.Bad { .. } => return unreadable() }
-    try { http.Response.json<shared.SessionSummary>(201, summary(create(c, library_of(c), wanted)?)) } catch {
+    try { http.Response.json<shared.SessionSummary>(201, summary(create(c, library_of(c), wanted)?, now_s())) } catch {
         std.sys.IoError { .. } => disk_problem()
         SessionError.Empty => problem(400, "Pick a book first.")
         SessionError.TooManyBooks => problem(400, "A session holds up to ${c.max_books} books.")

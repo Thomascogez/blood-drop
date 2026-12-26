@@ -1,0 +1,281 @@
+/// How the library page looks: light, square and plain, with one dark dot screen.
+namespace web
+
+const SANS: u8 = 0
+const STRONG: u8 = 2
+const MONO: u8 = 4
+
+/// A book row's height, with its rule.
+const ROW: f32 = 77.0
+/// Rows drawn beyond each edge of the list.
+const SPARE: u64 = 6
+/// How close to the end of the list more books are asked for.
+const NEAR: f32 = 800.0
+
+fn hue(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+fn ink() -> ui.Color { hue(0x111111) }
+fn soft() -> ui.Color { hue(0x6b6b6b) }
+fn edge() -> ui.Color { hue(0xcfcfc9) }
+fn red() -> ui.Color { hue(0xdc1f3a) }
+
+fn set_query(move s: str) -> Msg { .Query(s) }
+fn set_key(move s: str) -> Msg { .Key(s) }
+
+/// One line of text as wide as its place: Blood measures text a little narrower than browsers do.
+fn write(mut v: ui.View<Msg>, key: str, text: str, h: f32, font: ui.Font, color: ui.Color) {
+    let st = v.style(ui.Style { font, color: .Some(color) })
+    v.text_box(key, text, .Fill, .Fixed { pt: h }, st)
+}
+
+/// Text on as many lines as it needs.
+fn tell_all(mut v: ui.View<Msg>, key: str, text: str) {
+    v.col(key, ui.Box {}) { mut v =>
+        let i: u64 = 0
+        for l in wrap(text, 15.0, page_width(v)) {
+            write(mut v, "line$i", l, 21.0, ui.Font.sized(15.0, SANS), ink())
+            i += 1
+        }
+    }
+}
+
+fn line(mut v: ui.View<Msg>, key: str, color: ui.Color) {
+    let st = v.style(ui.Style { bg: .Some(color) })
+    v.rect(key, ui.Box { style: st, w: .Fill, h: .Fixed { pt: 1.0 } })
+}
+
+fn gap(mut v: ui.View<Msg>, key: str, h: f32) { v.spacer(key, .Fill, .Fixed { pt: h }) }
+
+/// The companion's switch: black when on.
+fn switch(mut v: ui.View<Msg>, on: bool) {
+    v.stack("switch", ui.Box { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 22.0 } }) { mut v =>
+        let track = v.style(ui.Style { bg: .Some(if on { ink() } else { hue(0xd6d6d0) }), radius: 11.0, animate: true })
+        v.rect("track", ui.Box { style: track, w: .Fill, h: .Fill })
+        let slide = ui.motion.Spring { duration: 0.18, bounce: 0.2 }
+        v.row("slot", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(3.0, 3.0) }) { mut v =>
+            if on { v.spacer("push", .Fill, .Fill) }
+            let knob = v.style(ui.Style { bg: .Some(hue(0xffffff)), radius: 8.0, animate: true, transition: .Curve(slide) })
+            v.rect("knob", ui.Box { style: knob, w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 } })
+        }
+    }
+}
+
+/// A row that is one switch: a cover's space, two lines, and the switch itself.
+fn switch_row(mut v: ui.View<Msg>, key: str, title: str, under: str, cover: Option<u64>, on: bool, msg: Msg) {
+    let room = page_width(v) - 118.0
+    v.stack(key, ui.Box { h: .Fixed { pt: ROW } }) { mut v =>
+        let hit = v.style(ui.Style { bg: .Some(ui.Color.clear()), pressed_bg: .Some(hue(0xefefea)), color: .Some(ui.Color.clear()) })
+        v.button_box("pick", if under.is_empty() { title.clone() } else { "$title, $under" }, .Fill, .Fill, hit, msg.clone())
+        v.describe_switch(on)
+        v.col("sheet", ui.Box { h: .Fill }) { mut v =>
+            v.decorative()
+            v.row("face", ui.Box { h: .Fill, gap: 14.0, align: .Center }) { mut v =>
+                v.stack("cover", ui.Box { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 57.0 } }) { mut v =>
+                    let empty = v.style(ui.Style { bg: .Some(hue(0xefefea)), border_w: 1.0, border: .Some(hue(0xe3e3de)) })
+                    v.rect("empty", ui.Box { style: empty, w: .Fill, h: .Fill })
+                    if cover is .Some(id) { v.image("art", ui.Size { w: 38.0, h: 57.0 }, ui.ImageId { raw: (id & 0xFFFF_FFFF).to_u32() }) }
+                }
+                v.col("words", ui.Box { gap: 1.0 }) { mut v =>
+                    write(mut v, "title", fit(title, 16.0, room), 23.0, ui.Font.sized(16.0, SANS), ink())
+                    write(mut v, "under", fit_mono(under, room), 18.0, ui.Font.sized(12.0, MONO), soft())
+                }
+                switch(mut v, on)
+            }
+            line(mut v, "rule", hue(0xecece7))
+        }
+    }
+}
+
+/// The page's width inside its margins.
+fn page_width(v: ui.View<Msg>) -> f32 { v.vp().w - 32.0 }
+
+fn plain_button(mut v: ui.View<Msg>, key: str, label: str, w: ui.Sizing, msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()), pressed_bg: .Some(hue(0xefefea)), border_w: 1.0, border: .Some(edge()), color: .Some(ink())
+        font: ui.Font.aligned(12.0, MONO, .Center)
+    })
+    v.button_box(key, label, w, .Fixed { pt: 48.0 }, st, msg.clone())
+}
+
+fn field(mut v: ui.View<Msg>, key: str, label: str, value: str, send: (move str) -> Msg) {
+    v.stack(key, ui.Box { h: .Fixed { pt: 44.0 } }) { mut v =>
+        let well = v.style(ui.Style { bg: .Some(hue(0xffffff)), border_w: 1.0, border: .Some(edge()) })
+        v.rect("well", ui.Box { style: well, w: .Fill, h: .Fill })
+        v.row("line", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            v.decorative()
+            if value.is_empty() { write(mut v, "hint", label, 24.0, ui.Font.sized(16.0, SANS), soft()) }
+        }
+        let typed = v.style(ui.Style { font: ui.Font.sized(16.0, SANS), color: .Some(ink()), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(12.0, 0.0) })
+        v.field("q", label, value, ui.FieldSpec { h: .Fill, style: typed }, send)
+    }
+}
+
+fn header(s: State, mut v: ui.View<Msg>) {
+    let n = s.count()
+    v.row("head", ui.Box { align: .Center, h: .Fixed { pt: 40.0 } }) { mut v =>
+        write(mut v, "name", "Blood Drop", 36.0, ui.Font.sized(26.0, STRONG), ink())
+        v.describe_heading()
+        let count = if n > 0 { "$n PICKED" } else if s.list == 0 || s.needs_key() { "" } else if s.total == 1 { "1 BOOK" } else { "${s.total} BOOKS" }
+        write(mut v, "count", count, 18.0, ui.Font.aligned(12.0, MONO, .Right), if n == 0 { soft() } else { ink() })
+    }
+}
+
+fn screen(s: State, mut v: ui.View<Msg>) {
+    let dot = (page_width(v) - 24.0) / WIDE.to_f32()
+    v.stack("screen", ui.Box { h: .Fixed { pt: dot * 8.0 + 24.0 } }) { mut v =>
+        let glass = v.style(ui.Style { bg: .Some(hue(0x0b0b0b)), radius: 8.0 })
+        v.rect("glass", ui.Box { style: glass, w: .Fill, h: .Fill })
+        v.row("inset", ui.Box { h: .Fill, pad: ui.Insets.xy(12.0, 12.0) }) { mut v =>
+            v.canvas("lights", ui.Size { w: dot * 32.0, h: dot * 8.0 }) { mut c, _ => paint(mut c, shown(s), dot) }
+            v.decorative()
+        }
+        let hit = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()) })
+        v.button_box("poke", "Say hello to the drop", .Fill, .Fill, hit, .Poke)
+    }
+}
+
+/// What the lights show. It is decoration: the page says all of it elsewhere.
+fn shown(s: State) -> Shown {
+    let crossing = !s.drop.passing.is_empty()
+    let tone = if crossing || s.creating || s.drop.falling { hue(0xffffff) }
+        else if s.outcome == .Ready { hue(0x37d67a) }
+        else if s.count() == 0 { hue(0x8a8a8a) }
+        else { hue(0xffffff) }
+    Shown { mood: s.drop.mood, age: s.drop.age, text: screen_text(s), tone, shift: if crossing { s.drop.shift } else { 0 } }
+}
+
+/// The open sessions, and the address that shows them on the reader.
+fn sessions(s: State, mut v: ui.View<Msg>) {
+    v.col("sessions", ui.Box {}) { mut v =>
+        gap(mut v, "s0", 12.0)
+        write(mut v, "label", "OPEN ON YOUR READER", 18.0, ui.Font.sized(12.0, MONO), soft())
+        write(mut v, "address", s.reader_url, 24.0, ui.Font.sized(16.0, SANS), ink())
+        for x in s.sessions {
+            let books = if x.books == 1 { "1 book" } else { "${x.books} books" }
+            v.row(x.id, ui.Box { h: .Fixed { pt: 64.0 }, align: .Center, gap: 12.0 }) { mut v =>
+                v.col("words", ui.Box {}) { mut v =>
+                    write(mut v, "books", books, 23.0, ui.Font.sized(16.0, SANS), ink())
+                    write(mut v, "ago", x.ago, 18.0, ui.Font.sized(12.0, MONO), soft())
+                }
+                v.stack("delete", ui.Box { w: .Fixed { pt: 84.0 }, h: .Fixed { pt: 44.0 } }) { mut v =>
+                    let hit = v.style(ui.Style {
+                        bg: .Some(ui.Color.clear()), pressed_bg: .Some(hue(0xefefea)), border_w: 1.0, border: .Some(edge()), color: .Some(ui.Color.clear())
+                    })
+                    v.button_box("hit", "Delete $books, ${x.ago}", .Fill, .Fill, hit, .Delete(x.id.clone()))
+                    v.row("face", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                        v.decorative()
+                        write(mut v, "word", "DELETE", 18.0, ui.Font.aligned(12.0, MONO, .Center), ink())
+                    }
+                }
+            }
+            line(mut v, "rule-${x.id}", hue(0xecece7))
+        }
+        gap(mut v, "s1", 12.0)
+    }
+}
+
+fn key_form(s: State, mut v: ui.View<Msg>) {
+    v.col("key", ui.Box {}) { mut v =>
+        gap(mut v, "s0", 14.0)
+        if s.bindery == "bad_key" {
+            tell_all(mut v, "refused", "Bindery refused the key it had.")
+            gap(mut v, "s1", 8.0)
+        }
+        tell_all(mut v, "why", "To show your books, Blood Drop needs your Bindery key. In Bindery, open Settings > General > Security to find it.")
+        gap(mut v, "s2", 14.0)
+        field(mut v, "typed", "Bindery key", s.key, set_key)
+        gap(mut v, "s3", 12.0)
+        plain_button(mut v, "save", if s.saving { "TRYING IT" } else { "SAVE KEY" }, .Fill, .SaveKey)
+        gap(mut v, "s4", 12.0)
+    }
+}
+
+/// The rows near the screen, in a column as tall as all of them.
+fn book_rows(s: State, mut v: ui.View<Msg>) {
+    let count = s.books.len()
+    let from = if s.first < count { s.first } else { count }
+    let end = from + (v.vp().h / ROW).to_u64() + 2 * SPARE + 1
+    let to = if end < count { end } else { count }
+    v.col("books", ui.Box {}) { mut v =>
+        if from > 0 { gap(mut v, "above", from.to_f32() * ROW) }
+        for i in from..to {
+            let b = s.books[i]
+            switch_row(mut v, "book${b.id}", b.title, b.author, if b.cover { .Some(b.id) } else { .None }, s.has(b.id), .Toggle(b.id))
+        }
+        if to < count { gap(mut v, "below", (count - to).to_f32() * ROW) }
+    }
+}
+
+/// What stands where there are no books.
+fn no_books(s: State, mut v: ui.View<Msg>) {
+    v.col("none", ui.Box {}) { mut v =>
+        gap(mut v, "s0", 20.0)
+        if !s.trouble.is_empty() {
+            tell_all(mut v, "trouble", s.trouble)
+            gap(mut v, "s1", 14.0)
+            plain_button(mut v, "retry", "TRY AGAIN", .Fixed { pt: 140.0 }, .Retry)
+        } else if s.loading || s.list == 0 || s.next_offset != .None { tell_all(mut v, "wait", "Looking in Bindery") }
+        else if s.books.is_empty() { tell_all(mut v, "empty", if s.sent.is_empty() { "Bindery has no ebooks yet." } else { "No book matches ${s.sent}." }) }
+        gap(mut v, "s2", 20.0)
+    }
+}
+
+fn footer(s: State, mut v: ui.View<Msg>) {
+    line(mut v, "foot-rule", hue(0xe3e3de))
+    if !s.notice.is_empty() {
+        gap(mut v, "n0", 10.0)
+        tell_all(mut v, "notice", s.notice)
+    }
+    gap(mut v, "n1", 12.0)
+    v.row("foot", ui.Box { gap: 8.0 }) { mut v =>
+        plain_button(mut v, "add", if s.adding { "ADDING" } else { "ADD A FILE" }, .Fixed { pt: 104.0 }, .PickFile)
+        let ready = s.ready()
+        let go = v.style(ui.Style {
+            bg: .Some(if ready { red() } else { ui.Color.clear() })
+            pressed_bg: .Some(if ready { hue(0xb3152c) } else { ui.Color.clear() })
+            border_w: 1.0, border: .Some(if ready { red() } else { edge() })
+            color: .Some(if ready { hue(0xffffff) } else { soft() })
+            font: ui.Font.aligned(14.0, MONO, .Center)
+        })
+        v.button_box("go", s.label(), .Fill, .Fixed { pt: 48.0 }, go, .Create)
+        if !ready { v.describe(ui.DISABLED, "") }
+    }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { bg: .Some(hue(0xfbfbf9)), pad: ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 16.0 } })
+    v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        header(s, mut v)
+        gap(mut v, "s0", 6.0)
+        line(mut v, "rule", ink())
+        gap(mut v, "s1", 14.0)
+        screen(s, mut v)
+        gap(mut v, "s2", 14.0)
+        let searching = !s.query.is_empty()
+        if !s.needs_key() { field(mut v, "search", "Search by title or author", s.query, set_query) }
+        v.scroll("list${s.list}", ui.Box { h: .Fill }) { mut v =>
+            if s.needs_key() { key_form(s, mut v) }
+            if !s.sessions.is_empty() && !searching { sessions(s, mut v) }
+            for u in s.uploads { switch_row(mut v, "file-${u.id}", u.name, "ADDED FILE", .None, true, .DropUpload(u.id.clone())) }
+            if !s.needs_key() {
+                book_rows(s, mut v)
+                if s.books.is_empty() || !s.trouble.is_empty() { no_books(s, mut v) }
+            }
+        }
+        footer(s, mut v)
+    }
+}
+
+/// What the last layout calls for: other rows drawn, or more books.
+fn wanted(win: ui.Scene<Msg>, s: State) -> Vec<Msg> {
+    let out: Vec<Msg> = []
+    let id = ui.key("root").child("list${s.list}")
+    let .Some(list) = win.rect_of(id) else { return out }
+    let .Some(books) = win.rect_of(id.child("books")) else { return out }
+    let hidden = ((list.y - books.y) / ROW).max(0.0).to_u64()
+    let first = hidden.saturating_sub(SPARE)
+    // A few rows of slack, so that not every step of a scroll redraws the rows.
+    if first > s.first + 3 || first < s.first { out.push(.Window(first)) }
+    let more = s.next_offset != .None && !s.loading && s.trouble.is_empty() && s.query == s.sent
+    if more && books.y + books.h < list.y + list.h + NEAR { out.push(.More) }
+    out
+}

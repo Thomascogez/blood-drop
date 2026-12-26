@@ -1,0 +1,354 @@
+/// What the library page knows, and how each event changes it. It makes no requests itself: it
+/// queues them in `calls` for the browser, and the answers come back as messages.
+namespace web
+
+@derive(Eq)
+pub enum Msg {
+    Query(str)
+    /// The search typed as the `n`th has waited long enough.
+    Search(u64)
+    More
+    /// The first book row to draw.
+    Window(u64)
+    Toggle(u64)
+    PickFile
+    DropUpload(str)
+    Create
+    Delete(str)
+    Key(str)
+    SaveKey
+    Retry
+    Replied(shared.Reply)
+    Poke
+    Tick(u64)
+}
+
+/// What a call was for.
+@derive(Eq, Copy)
+enum Purpose { Status, Books, Sessions, Key, Create, Delete, File }
+
+struct Waiting { id: u64, purpose: Purpose, about: str }
+
+@derive(Eq, Copy)
+enum Outcome { None, Ready, Failed }
+
+/// The drop on the dot screen, and the title crossing it.
+struct Drop {
+    mood: Mood = .Rest
+    age: u64 = 0
+    passing: str = ""
+    shift: i64 = 0
+    /// Only the newest run of frames counts.
+    run: u64 = 0
+    idle: u64 = 0
+    falling: bool = false
+}
+
+pub struct State {
+    query: str = ""
+    typed: u64 = 0
+    /// The search the shown books answer, and the call whose answer counts.
+    sent: str = ""
+    asked: u64 = 0
+    loading: bool = false
+    /// Counts the lists shown, so that a new one starts at its top.
+    list: u64 = 0
+    first: u64 = 0
+    books: Vec<shared.Book> = []
+    total: u64 = 0
+    next_offset: Option<u64> = .None
+    /// Why there are no books to show.
+    trouble: str = ""
+
+    picked: Vec<shared.Book> = []
+    uploads: Vec<shared.Upload> = []
+    adding: bool = false
+    creating: bool = false
+    outcome: Outcome = .None
+    sessions: Vec<shared.SessionSummary> = []
+    /// One line above the button: what just happened, or why it didn't.
+    notice: str = ""
+
+    bindery: str = ""
+    reader_url: str = ""
+    max_books: u64 = 20
+    key: str = ""
+    saving: bool = false
+
+    calls: Vec<shared.Call> = []
+    waiting: Vec<Waiting> = []
+    last_call: u64 = 0
+    drop: Drop = Drop {}
+    reduced: bool = false
+}
+
+@derive(std.Json)
+struct NewKey { key: str }
+
+fn State.count(s: State) -> u64 { s.picked.len() + s.uploads.len() }
+fn State.ready(s: State) -> bool { s.count() > 0 && !s.creating }
+fn State.needs_key(s: State) -> bool { s.bindery == "no_key" || s.bindery == "bad_key" }
+fn State.has(s: State, book: u64) -> bool { s.picked.any({ b => b.id == book }) }
+
+/// The words on the button.
+fn State.label(s: State) -> str {
+    let n = s.count()
+    if s.creating { "DROPPING" } else if n == 0 { "PICK A BOOK" } else if n == 1 { "DROP 1 BOOK" } else { "DROP $n BOOKS" }
+}
+
+/// The words on the dot screen.
+fn screen_text(s: State) -> str {
+    let n = s.count()
+    if !s.drop.passing.is_empty() { s.drop.passing.clone() }
+    else if s.creating || s.drop.falling { "..." }
+    else if s.outcome == .Ready { "READY" }
+    else if s.outcome == .Failed { "OOPS" }
+    else if n == 0 { "HELLO" }
+    else { "$n IN" }
+}
+
+/// Queues `call`, which gets its id here. `about` is what its answer will need to know.
+fn State.call(mut s: State, purpose: Purpose, move call: shared.Call, about: str) {
+    s.last_call += 1
+    call.id = s.last_call
+    s.calls.push(move call)
+    s.waiting.push(Waiting { id: s.last_call, purpose, about: about.clone() })
+}
+
+fn State.ask_books(mut s: State, offset: u64) {
+    let path = "/new/api/books?offset=$offset&q="
+    std.url.encode_component(mut path, s.query)
+    s.call(.Books, shared.Call { method: "GET", path }, "$offset")
+    s.asked = s.last_call
+    s.sent = s.query.clone()
+    s.loading = true
+}
+
+fn State.ask_everything(mut s: State) {
+    s.call(.Status, shared.Call { method: "GET", path: "/new/api/status" }, "")
+    s.call(.Sessions, shared.Call { method: "GET", path: "/new/api/sessions" }, "")
+    s.ask_books(0)
+}
+
+/// Whether one more book fits. If not, the page says so.
+fn State.has_room(mut s: State) -> bool {
+    if s.count() < s.max_books { return true }
+    s.notice = "A session holds up to ${s.max_books} books."
+    false
+}
+
+priv const UNREADABLE: str = "Something went wrong. Reload the page."
+
+/// Why the server refused, in its own words when it gave some.
+fn refusal(r: shared.Reply) -> str {
+    if r.status == 0 { return "Blood Drop can't be reached." }
+    if r.status == 413 { return "This file is too large." }
+    try { std.json.decode<shared.Problem>(r.body)?.message } catch { std.json.Bad { .. } => UNREADABLE.clone() }
+}
+
+fn feel(mut s: State, m: Mood) {
+    s.drop.mood = m
+    s.drop.age = 0
+}
+
+/// Lets `title` cross the screen while the drop chews.
+fn eat(mut s: State, title: str) {
+    if !s.reduced {
+        s.drop.passing = title.clone()
+        s.drop.shift = (WIDE.to_i64() - TEXT_AT)
+    }
+    if !s.drop.falling { feel(mut s, .Eat) }
+}
+
+/// The drop comes back once it has fallen and the server has answered.
+fn come_back(mut s: State) {
+    if s.drop.falling && !s.creating && s.drop.mood == .Gone {
+        s.drop.falling = false
+        feel(mut s, .Rise)
+    }
+}
+
+/// Starts the next run of frames: quick while something moves, one slow wait when nothing does.
+fn wake(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.drop.run += 1
+    let moving = !s.drop.passing.is_empty() || s.drop.mood.frames() > 0
+    if s.reduced && !moving { return }
+    cmds.after(std.time.millis(if moving { 50 } else { 2600 }), .Tick(s.drop.run))
+}
+
+fn tick(mut s: State) {
+    if !s.drop.passing.is_empty() {
+        s.drop.shift -= 1
+        if s.drop.shift < -span(s.drop.passing) { s.drop.passing = "" }
+    }
+    s.drop.age += 1
+    let mood = s.drop.mood
+    if mood == .Rest {
+        if s.drop.passing.is_empty() && s.drop.age > 1 {
+            s.drop.idle += 1
+            feel(mut s, match s.drop.idle % 5 { 1 => .Right, 3 => .Left, _ => .Blink })
+        }
+    } else if mood != .Gone && s.drop.age >= mood.frames() {
+        let next: Mood = match mood { .Fall => .Gone, .Rise => if s.outcome == .Failed { .Sad } else { .Glad }, _ => .Rest }
+        feel(mut s, next)
+        come_back(mut s)
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Query(q) => {
+            s.query = q
+            s.typed += 1
+            cmds.after(std.time.millis(300), .Search(s.typed))
+        }
+        .Search(n) => if n == s.typed { s.ask_books(0) }
+        .More => if !s.loading && s.trouble.is_empty() && s.query == s.sent {
+            if s.next_offset is .Some(at) { s.ask_books(at) }
+        }
+        .Window(first) => s.first = first
+        .Toggle(id) => {
+            s.notice = ""
+            s.outcome = .None
+            s.drop.passing = ""
+            if s.has(id) {
+                s.picked = s.picked.filter { b => b.id != id }
+                if !s.drop.falling { feel(mut s, .Right) }
+            } else if s.has_room() {
+                for b in s.books.clone() { if b.id == id {
+                    eat(mut s, b.title)
+                    s.picked.push(b.clone())
+                } }
+            }
+            wake(mut s, mut cmds)
+        }
+        .PickFile => if !s.adding {
+            s.notice = ""
+            if s.has_room() {
+                s.adding = true
+                s.call(.File, shared.Call { method: "PICK_FILE", path: "/new/api/uploads" }, "")
+            }
+        }
+        .DropUpload(id) => {
+            s.notice = ""
+            s.uploads = s.uploads.filter { u => u.id != id }
+        }
+        .Create => if s.ready() {
+            let req = shared.CreateSession { book_ids: s.picked.map({ b => b.id }), upload_ids: s.uploads.map({ u => u.id.clone() }) }
+            s.call(.Create, shared.Call { method: "POST", path: "/new/api/sessions", body: std.json.encode<shared.CreateSession>(req) }, "")
+            s.creating = true
+            s.notice = ""
+            s.outcome = .None
+            s.drop.passing = ""
+            s.drop.falling = true
+            feel(mut s, .Fall)
+            wake(mut s, mut cmds)
+        }
+        .Delete(id) => {
+            s.notice = ""
+            s.call(.Delete, shared.Call { method: "DELETE", path: "/new/api/sessions/$id" }, id)
+        }
+        .Key(k) => s.key = k
+        .SaveKey => if !s.saving && !s.key.is_empty() {
+            s.saving = true
+            s.notice = ""
+            s.call(.Key, shared.Call { method: "POST", path: "/new/api/key", body: std.json.encode<NewKey>(NewKey { key: s.key.clone() }) }, "")
+        }
+        .Retry => s.ask_everything()
+        .Replied(r) => {
+            if r.id == 0 { s.ask_everything() } else { replied(mut s, r) }
+            come_back(mut s)
+            wake(mut s, mut cmds)
+        }
+        .Poke => if !s.drop.falling {
+            feel(mut s, .Glad)
+            wake(mut s, mut cmds)
+        }
+        .Tick(run) => if run == s.drop.run {
+            tick(mut s)
+            wake(mut s, mut cmds)
+        }
+    }
+    cmds
+}
+
+/// Takes in the server's answer to one call.
+fn replied(mut s: State, r: shared.Reply) {
+    let purpose = Purpose.Status
+    let about = ""
+    let known = false
+    for w in s.waiting { if w.id == r.id {
+        purpose = w.purpose
+        about = w.about.clone()
+        known = true
+    } }
+    if !known { return }
+    s.waiting = s.waiting.filter { w => w.id != r.id }
+    let ok = r.status >= 200 && r.status < 300
+    match purpose {
+        .Status => if ok {
+            // An unreadable status needs no word: the books' answer is unreadable too, and says so.
+            let st = std.json.decode<shared.Status>(r.body) ?? return
+            s.bindery = st.bindery.clone()
+            s.reader_url = st.reader_url.clone()
+            s.max_books = st.max_books
+        }
+        .Sessions => if ok { s.sessions = std.json.decode<Vec<shared.SessionSummary>>(r.body) ?? return }
+        .Books => {
+            if r.id != s.asked { return }
+            s.loading = false
+            s.trouble = if ok { "" } else { refusal(r) }
+            if !ok { return }
+            let page = std.json.decode<shared.BookPage>(r.body) ?? {
+                s.trouble = UNREADABLE.clone()
+                return
+            }
+            if about == "0" {
+                s.list += 1
+                s.first = 0
+                s.books = []
+            }
+            for b in page.items { s.books.push(b.clone()) }
+            s.total = page.total
+            s.next_offset = page.next_offset
+        }
+        .Key => {
+            s.saving = false
+            if ok {
+                s.key = ""
+                s.bindery = ""
+                s.ask_everything()
+            } else { s.notice = refusal(r) }
+        }
+        .Create => {
+            s.creating = false
+            s.outcome = .Failed
+            if !ok { s.notice = refusal(r) } else {
+                let made = std.json.decode<shared.SessionSummary>(r.body) ?? {
+                    s.notice = UNREADABLE.clone()
+                    return
+                }
+                s.outcome = .Ready
+                let sessions: Vec<shared.SessionSummary> = [move made]
+                for x in s.sessions { sessions.push(x.clone()) }
+                s.sessions = sessions
+                s.picked = []
+                s.uploads = []
+                s.notice = "Ready. On your reader, open ${s.reader_url}"
+            }
+        }
+        .Delete => if ok { s.sessions = s.sessions.filter { x => x.id != about } } else { s.notice = refusal(r) }
+        .File => {
+            s.adding = false
+            if !ok { s.notice = refusal(r) } else if r.status == 201 {
+                let u = std.json.decode<shared.Upload>(r.body) ?? {
+                    s.notice = UNREADABLE.clone()
+                    return
+                }
+                s.outcome = .None
+                eat(mut s, u.name)
+                s.uploads.push(move u)
+            }
+        }
+    }
+}

@@ -86,8 +86,9 @@ async function upload(call) {
   }
 }
 
-// `ui` is an open window, `step` draws a frame and `paint` redraws the last one.
-export function attach(ui, step, paint) {
+// `ui` is an open window, `step` draws a frame, `paint` redraws the last one and `say` has a screen
+// reader read a text.
+export function attach(ui, step, paint, say) {
   let queued = false
   repaint = () => {
     if (queued) return
@@ -98,6 +99,7 @@ export function attach(ui, step, paint) {
   return function pump() {
     for (let text = ui.poll(); text; text = ui.poll()) {
       const call = JSON.parse(text)
+      if (call.method === 'SAY') { say(call.body); continue }
       const reply = call.method === 'PICK_FILE' ? upload(call) : run(call)
       reply.then(r => { if (ui.deliver(JSON.stringify(r))) step() })
     }

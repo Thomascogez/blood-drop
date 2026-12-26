@@ -9,9 +9,9 @@ pub struct Book { pub id: u64, pub title: str, pub author: str, pub format: str,
 @derive(std.Json, Eq, Show)
 pub struct BookPage { pub items: Vec<Book>, pub total: u64, pub next_offset: Option<u64> }
 
-/// `created_at` is in Unix seconds.
+/// `ago` is how long ago it was made, in words.
 @derive(std.Json, Eq, Show)
-pub struct SessionSummary { pub id: str, pub created_at: u64, pub books: u64 }
+pub struct SessionSummary { pub id: str, pub ago: str, pub books: u64 }
 
 @derive(std.Json, Eq, Show)
 pub struct CreateSession { pub book_ids: Vec<u64> = [], pub upload_ids: Vec<str> = [] }
@@ -20,9 +20,18 @@ pub struct CreateSession { pub book_ids: Vec<u64> = [], pub upload_ids: Vec<str>
 @derive(std.Json, Eq, Show)
 pub struct Upload { pub id: str, pub name: str }
 
-/// `bindery` is `ok`, `no_key`, `bad_key` or `down`.
+/// `bindery` is `ok`, `no_key`, `bad_key` or `down`. `max_books` is the most one session holds.
 @derive(std.Json, Eq, Show)
-pub struct Status { pub bindery: str, pub reader_url: str }
+pub struct Status { pub bindery: str, pub reader_url: str, pub max_books: u64 }
 
 @derive(std.Json, Eq, Show)
 pub struct Problem { pub message: str }
+
+/// A request the page wants made. The method `PICK_FILE` asks for a file first, and posts that.
+/// `SAY` makes no request: a screen reader reads its body.
+@derive(std.Json, Eq, Show)
+pub struct Call { pub id: u64 = 0, pub method: str, pub path: str, pub body: str = "" }
+
+/// The answer to the call `id`. `status` is 0 without a connection. Id 0 says the page is open.
+@derive(std.Json, Eq, Show)
+pub struct Reply { pub id: u64, pub status: u64, pub body: str }

@@ -135,3 +135,22 @@ test "times and sizes in words" {
         assert size_text(bytes) == words
     }
 }
+
+test "the library page and its files are served" {
+    provide { Bench, Downloads.Live, http.Client.Stub(shelf()) } {
+        std.sys.Fs.make_dir_all("/web")?
+        std.sys.Fs.write("/web/host.js", b"js".to_vec())?
+        std.sys.Fs.write("/web/surface.wasm", b"\x00asm".to_vec())?
+        std.sys.Fs.write("/secret", b"no".to_vec())?
+        provide { Exchange.Drop(conf()) } {
+            let page = ask("/new", CHROME)?
+            assert page.status == 200 && head_of(page, "Cache-Control") == "no-store"
+            for part in ["id=\"surface\"", "id=\"back\"", "id=\"labels\"", "id=\"access\"", "src=\"/new/assets/host.js\"", "id=\"error\""] { assert text_of(page).contains(part) }
+            let js = ask("/new/assets/host.js", CHROME)?
+            assert js.status == 200 && head_of(js, "Content-Type").contains("javascript") && head_of(js, "Cache-Control") == "no-cache"
+            assert head_of(ask("/new/assets/surface.wasm", CHROME)?, "Content-Type") == "application/wasm"
+            for gone in ["/new/assets/none.js", "/new/assets/..%2Fsecret", "/new/assets/.."] { assert ask(gone, CHROME)?.status != 200 }
+        }
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}

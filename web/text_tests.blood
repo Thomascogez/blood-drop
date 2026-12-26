@@ -1,0 +1,33 @@
+namespace web
+
+test "widths are close to a device's own sans" {
+    // Measured in Chromium and WebKit with system-ui at 16 px, on a Mac.
+    for (text, width) in [("Vingt mille lieues sous les mers", 227.0f32), ("Voyage au bout de la nuit", 181.0f32), ("L'Étranger", 74.0f32), ("WWW MMM", 91.0f32)] {
+        let got = reach(text, 16.0)
+        assert got > width * 0.97 && got < width * 1.15
+    }
+    assert reach("", 16.0) == 0.0
+}
+
+test "text is cut only when it must be" {
+    assert fit("Bel-Ami", 16.0, 240.0) == "Bel-Ami"
+    assert fit("Vingt mille lieues sous les mers", 16.0, 262.0) == "Vingt mille lieues sous les mers"
+    let cut = fit("Les Misérables, édition intégrale en un seul volume", 16.0, 240.0)
+    assert cut.ends_with("…") && cut.starts_with("Les Misérables, édition") && reach(cut, 16.0) <= 240.0
+}
+
+test "every letter of the monospace is as wide" {
+    assert fit_mono("Émile Zola", 73.0) == "Émile Zola"
+    assert fit_mono("Émile Zola", 72.0) == "Émile Zo…"
+}
+
+test "a paragraph breaks between words" {
+    let text = "To show your books, Blood Drop needs your Bindery key."
+    let lines = wrap(text, 15.0, 200.0)
+    assert lines.len() == 2 || lines.len() == 3
+    assert std.text.join(lines, " ") == text
+    for l in lines { assert reach(l, 15.0) <= 200.0 }
+    // A word wider than the place stays whole.
+    assert wrap("http://a-very-long-name.example a", 15.0, 60.0) == ["http://a-very-long-name.example", "a"]
+    assert wrap("", 15.0, 60.0).is_empty()
+}

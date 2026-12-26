@@ -1,0 +1,134 @@
+namespace web
+
+/// The page at phone size, or `w` by `h`.
+struct Look { win: ui.Scene<Msg>, shell: ui.FakeShell }
+
+fn seen(s: State, w: f32, h: f32) -> Look {
+    let look = Look { win: ui.Scene.open<Msg>(64, w, h), shell: ui.FakeShell {} }
+    look.win.prefer(.Instant)
+    let _ = look.win.step_with(s, mut look.shell, ui.OutlineText {}, draw)
+    look
+}
+
+/// Every word drawn or spoken.
+fn words(look: Look) -> str { std.bytes.to_str(look.win.slab.v.decl.bytes.view_of()) ?? "" }
+
+/// Where `id` was drawn, or a place off the page.
+fn place(look: Look, id: ui.Id) -> ui.Rect { look.win.rect_of(id) ?? ui.Rect { x: -1.0, y: -1.0, w: 0.0, h: 0.0 } }
+
+fn list_id(s: State) -> ui.Id { ui.key("root").child("list${s.list}") }
+
+test "a book is one switch named by its title and author" {
+    let s = opened()
+    let look = seen(s, 390.0, 844.0)
+    let row = list_id(s).child("books").child("book2").child("pick")
+    assert words(look).contains("Book 2, A") && words(look).contains("120 BOOKS")
+    look.win.input_with(mut s, .Activate { id: row }, draw, on)
+    assert s.has(2)
+    let after = seen(s, 390.0, 844.0)
+    assert words(after).contains("1 PICKED") && words(after).contains("DROP 1 BOOK")
+}
+
+test "only rows near the screen are drawn, in a list as tall as all of them" {
+    let s = opened()
+    let look = seen(s, 390.0, 844.0)
+    let books = place(look, list_id(s).child("books"))
+    assert books.h == 50.0 * ROW
+    assert look.win.rect_of(list_id(s).child("books").child("book1")) != .None
+    assert look.win.rect_of(list_id(s).child("books").child("book50")) is .None
+    s.first = 30
+    let later = seen(s, 390.0, 844.0)
+    let row = place(later, list_id(s).child("books").child("book50"))
+    assert row.y == books.y + 49.0 * ROW
+    assert later.win.rect_of(list_id(s).child("books").child("book1")) is .None
+}
+
+test "scrolling moves the drawn rows and asks for more near the end" {
+    let s = opened()
+    let look = seen(s, 390.0, 844.0)
+    assert wanted(look.win, s).is_empty()
+    let list = place(look, list_id(s))
+    assert look.win.eph.scroll_by(list_id(s), 20.0 * ROW, 50.0 * ROW - list.h, 0)
+    look.win.invalidate()
+    let _ = look.win.step_with(s, mut look.shell, ui.OutlineText {}, draw)
+    assert wanted(look.win, s) == [Msg.Window(14)]
+    assert look.win.eph.scroll_by(list_id(s), 20.0 * ROW, 50.0 * ROW - list.h, 0)
+    look.win.invalidate()
+    let _ = look.win.step_with(s, mut look.shell, ui.OutlineText {}, draw)
+    assert wanted(look.win, s).any { m => m is .More }
+    s.next_offset = .None
+    assert !wanted(look.win, s).any({ m => m is .More })
+}
+
+test "a short list asks for more by itself" {
+    let s = opened()
+    s.books = []
+    assert wanted(seen(s, 390.0, 844.0).win, s) == [Msg.More]
+}
+
+test "a cover is drawn where there is one, and the space kept where there isn't" {
+    let s = opened()
+    let look = seen(s, 390.0, 844.0)
+    let rows = list_id(s).child("books")
+    let with = place(look, rows.child("book2").child("sheet").child("face").child("cover").child("art"))
+    assert with.w == 38.0 && with.h == 57.0
+    assert look.win.rect_of(rows.child("book1").child("sheet").child("face").child("cover").child("art")) is .None
+    assert place(look, rows.child("book1").child("sheet").child("face").child("cover").child("empty")).w == 38.0
+}
+
+test "a title too long for its row is shortened" {
+    let s = opened()
+    s.books[0].title = "Les Misérables, édition intégrale en un seul volume"
+    let all = words(seen(s, 390.0, 844.0))
+    assert all.contains("Les Misérables, édition") && all.contains("…")
+    // Screen readers still hear it whole.
+    assert all.contains("Les Misérables, édition intégrale en un seul volume, A")
+    assert !words(seen(opened(), 390.0, 844.0)).contains("…")
+}
+
+test "without a key the form takes the books' place" {
+    let s = opened()
+    s.bindery = "no_key"
+    s.sessions = [shared.SessionSummary { id: "s1", ago: "Just now", books: 2 }]
+    let look = seen(s, 390.0, 844.0)
+    let all = words(look)
+    assert all.contains("Settings >") && all.contains("find it.") && all.contains("SAVE KEY")
+    assert all.contains("Delete 2 books, Just now") && !all.contains("Book 2")
+    s.bindery = "bad_key"
+    assert words(seen(s, 390.0, 844.0)).contains("Bindery refused the key it had.")
+}
+
+test "a session shows where to open it and can be deleted" {
+    let s = opened()
+    assert !words(seen(s, 390.0, 844.0)).contains("http://umbrel.local:3002")
+    s.sessions = [shared.SessionSummary { id: "s1", ago: "1 hour ago", books: 2 }]
+    let look = seen(s, 390.0, 844.0)
+    assert words(look).contains("http://umbrel.local:3002") && words(look).contains("2 books") && words(look).contains("1 hour ago")
+    look.win.input_with(mut s, .Activate { id: list_id(s).child("sessions").child("s1").child("delete").child("hit") }, draw, on)
+    assert s.calls[0].method == "DELETE" && s.calls[0].path == "/new/api/sessions/s1"
+}
+
+test "each empty list has its own words" {
+    let s = opened()
+    s.books = []
+    s.next_offset = .None
+    assert words(seen(s, 390.0, 844.0)).contains("Bindery has no ebooks yet.")
+    s.query = "zzz"
+    s.sent = "zzz"
+    assert words(seen(s, 390.0, 844.0)).contains("No book matches zzz.")
+    s.loading = true
+    assert words(seen(s, 390.0, 844.0)).contains("Looking in Bindery")
+    s.loading = false
+    s.trouble = "Can't reach Bindery at http://b"
+    let all = words(seen(s, 390.0, 844.0))
+    assert all.contains("Can't reach Bindery at http://b") && all.contains("TRY AGAIN") && !all.contains("No book")
+}
+
+test "everything fits a small phone" {
+    let s = opened()
+    s.notice = "Ready. On your reader, open http://umbrel.local:3002"
+    let look = seen(s, 320.0, 568.0)
+    let go = place(look, ui.key("root").child("foot").child("go"))
+    assert go.y + go.h <= 568.0 && go.x + go.w <= 320.0
+    assert place(look, list_id(s)).h > 2.0 * ROW
+}

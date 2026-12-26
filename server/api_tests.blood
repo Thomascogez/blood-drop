@@ -50,7 +50,7 @@ test "changes need the page's own header" {
 test "the key is tried before it is kept" {
     provide { Bench, Downloads.Live, http.Client.Stub(library()) } {
         provide { Exchange.Drop(conf()) } {
-            assert text_of(call(.Get, "/new/api/status", "")?) == "{\"bindery\":\"no_key\",\"reader_url\":\"http://umbrel.local:3002\"}"
+            assert text_of(call(.Get, "/new/api/status", "")?) == "{\"bindery\":\"no_key\",\"reader_url\":\"http://umbrel.local:3002\",\"max_books\":20}"
             assert call(.Post, "/new/api/key", "{\"key\":\"  $KEY\\n\"}")?.status == 204
             assert read_key(conf()) == .Some(KEY)
             assert http.ClientStubCtrl.requests()[0].headers.get("X-Api-Key") == .Some(KEY)
@@ -107,7 +107,7 @@ test "without Bindery the sessions still work" {
             let down = call(.Get, "/new/api/books", "")?
             assert down.status == 502 && message_of(down) == "Can't reach Bindery at http://b"
             assert text_of(call(.Get, "/new/api/status", "")?).contains("\"down\"")
-            assert text_of(call(.Get, "/new/api/sessions", "")?) == "[{\"id\":\"$id\",\"created_at\":0,\"books\":2}]"
+            assert text_of(call(.Get, "/new/api/sessions", "")?) == "[{\"id\":\"$id\",\"ago\":\"Just now\",\"books\":2}]"
         }
     }
 }
