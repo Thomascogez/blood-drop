@@ -218,3 +218,17 @@ Also asked for by the user on 2026-12-26: "motion, sound effects, like the og we
 - "sound on" / "sound off" sits top right. Sound starts on, as on the site, and the choice is remembered.
 - With the system's reduced motion setting, the ink is a still picture. Sound follows only its own switch.
 - When nobody touches the page the ink draws at most 20 frames a second, and none while the page is hidden. Without WebGL2 the ground stays plain.
+
+## A small instrument
+
+Asked for by the user on 2026-12-26: "a bit more personality, teenage engineering style mix". Library page only. Where this differs from "Look" and "Motion and sound" above, this section wins. Reference: `docs/look.png`.
+
+- **Screen** under the wordmark: black glass, 124 pt high. The logo's drop lives there as a line drawing with moods, instead of beside the wordmark. It blinks and looks around, gulps when fed a book, sings each note, hops when poked, falls through the floor when a session is being made, and comes back smiling when the session exists. When something fails it comes back with crosses for eyes.
+- **Screen text** is the page's one status line: "feed me a book", "5 books, 5 notes", "dropping", then the result or the error.
+- **Notes:** every title has its own note, worked out from its letters, always the same, in D minor pentatonic so any mix sounds right. Picking a book plays it. Picked books are steps on the screen (the last 16), in the order picked, taller for higher notes.
+- **Pads:** each row ends in a square with the book's note. Picked, it takes the colour of its step: red, bone `#d8d2c4`, ochre `#e5a823`, blue `#4c8fe0`, in turn.
+- **Keys:** "play" (or "stop") and the red drop key have a visible side and sink while held. Dropping plays the tune too, one note every 150 ms.
+- **Knob** top right, replacing "sound on / off": loud, off, quiet, one stop per tap. The choice is remembered.
+- **Cues** are now `copy`, `tick`, `drop`, `check`, `reject`, `note0` to `note15`, and `volume0` to `volume2`. At start the bridge delivers `volume0`, `volume1` or `volume2`.
+- With reduced motion the drop changes face but doesn't move; notes and steps still play.
+- A press in Blood repaints only the pressed button and its direct neighbours, so a key's parts must not be nested.

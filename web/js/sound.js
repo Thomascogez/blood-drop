@@ -1,7 +1,7 @@
 // Adapted from Blood v0.0.23, site/vendor/landing-base/src/landing/bloodSfx.ts (MIT).
 // The cues of blood-lang.org, rendered by its own Blood program, blood_sfx.wasm.
 
-const KEY = 'blood-drop:muted'
+const KEY = 'blood-drop:volume'
 const BANK = 4 // the site's one voice, "reese sub"
 const CUES = {
   tab: { id: 0, seconds: 0.078, peak: 0.29 },
@@ -12,14 +12,21 @@ const CUES = {
 const PITCHES = [0.8909, 1, 1.1225, 1.1892, 1.3348, 1.4983, 1, 1.1892]
 const SEEDS = [0.4173, 0.2917, 0.6341, 0.7823, 0.3519, 0.5629, 0.8191, 0.2387]
 
-let muted = false
-try { muted = localStorage.getItem(KEY) === '1' } catch {}
-export const isMuted = () => muted
-export function setMuted(on) {
-  muted = on
-  try { localStorage.setItem(KEY, on ? '1' : '0') } catch {}
+// D minor pentatonic, the site's scale. Any of these sound right after any other.
+const SCALE = [110, 130.81, 146.83, 174.61, 196, 220, 261.63, 293.66, 329.63, 349.23, 392, 440, 523.25, 587.33, 659.25, 698.46]
+const GAIN = [0, 0.35, 1]
+
+let volume = 2
+try { volume = Number(localStorage.getItem(KEY) ?? 2) } catch {}
+if (!(volume in GAIN)) volume = 2
+export const getVolume = () => volume
+export function setVolume(to) {
+  volume = to
+  if (out) out.gain.value = GAIN[volume]
+  try { localStorage.setItem(KEY, String(volume)) } catch {}
 }
 
+let out = null // everything goes through the knob
 let ctx = null
 const buffers = new Map()
 const loaded = fetch('blood_sfx.wasm').then(r => r.arrayBuffer())
@@ -28,12 +35,19 @@ const loaded = fetch('blood_sfx.wasm').then(r => r.arrayBuffer())
 // Browsers start audio only inside a tap or key press, so this runs from one.
 function context() {
   const Context = window.AudioContext ?? window.webkitAudioContext
-  if (!ctx && Context) { try { ctx = new Context() } catch {} }
+  if (!ctx && Context) { 
+    try {
+      ctx = new Context()
+      out = ctx.createGain()
+      out.gain.value = GAIN[volume]
+      out.connect(ctx.destination)
+    } catch {}
+  }
   if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {})
   return ctx
 }
 for (const type of ['touchend', 'click', 'keydown']) {
-  addEventListener(type, () => { if (!muted) context() }, { passive: true, capture: true })
+  addEventListener(type, () => { if (volume) context() }, { passive: true, capture: true })
 }
 
 function render(sfx, ac, cue, variant) {
@@ -64,7 +78,7 @@ function resolve(ac, good) {
   gain.gain.setValueAtTime(0.0001, now)
   gain.gain.linearRampToValueAtTime(good ? 0.16 : 0.19, now + 0.008)
   gain.gain.exponentialRampToValueAtTime(0.0001, now + end)
-  filter.connect(gain).connect(ac.destination)
+  filter.connect(gain).connect(out)
   const voices = good ? [['triangle', 146.83, 146.83], ['sine', 220, 220]] : [['triangle', 92, 64], ['sawtooth', 130, 90]]
   for (const [type, from, to] of voices) {
     const o = ac.createOscillator()
@@ -77,17 +91,40 @@ function resolve(ac, good) {
   }
 }
 
+// One step of a tune: a short square pluck, like a pocket synth, with a softer octave under it.
+function pluck(ac, step) {
+  const now = ac.currentTime, hz = SCALE[step] ?? SCALE[0], end = 0.17
+  const filter = ac.createBiquadFilter(), gain = ac.createGain()
+  filter.type = 'lowpass'
+  filter.Q.value = 5
+  filter.frequency.setValueAtTime(Math.min(4200, hz * 7), now)
+  filter.frequency.exponentialRampToValueAtTime(hz * 1.4, now + end)
+  gain.gain.setValueAtTime(0.0001, now)
+  gain.gain.linearRampToValueAtTime(0.11, now + 0.003)
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + end)
+  filter.connect(gain).connect(out)
+  for (const [type, f] of [['square', hz], ['triangle', hz / 2]]) {
+    const o = ac.createOscillator()
+    o.type = type
+    o.frequency.value = f
+    o.connect(filter)
+    o.start(now)
+    o.stop(now + end + 0.02)
+  }
+}
+
 let turn = 0
 export async function play(cue, variant = ++turn) {
-  if (muted) return
+  if (!volume) return
   const ac = context()
   const sfx = await loaded
-  if (!ac || !sfx || muted) return
+  if (!ac || !sfx || !volume) return
   if (ac.state !== 'running') await ac.resume().catch(() => {})
   if (ac.state !== 'running') return
+  if (cue.startsWith('note')) return pluck(ac, Number(cue.slice(4)))
   if (!CUES[cue]) return resolve(ac, cue === 'check')
   const source = ac.createBufferSource()
   source.buffer = render(sfx, ac, cue, variant & 7)
-  source.connect(ac.destination)
+  source.connect(out)
   source.start()
 }

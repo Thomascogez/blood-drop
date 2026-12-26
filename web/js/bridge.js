@@ -2,7 +2,7 @@
 // turns touch drags into scrolling. It also plays the page's cues: a sound and a push in the ink.
 // It holds no application logic.
 
-import { isMuted, play, setMuted } from './sound.js'
+import { getVolume, play, setVolume } from './sound.js'
 import { pulse } from './ink.js'
 
 const CHANGE = { 'X-Blood-Drop': '1' }
@@ -57,8 +57,7 @@ let touched = [0, 0]
 addEventListener('pointerdown', e => { touched = [e.clientX, e.clientY] }, { passive: true, capture: true })
 
 function cue(name) {
-  if (name === 'mute') return setMuted(true)
-  if (name === 'unmute') { setMuted(false); name = 'tab' }
+  if (name.startsWith('volume')) { setVolume(Number(name.slice(6))); name = 'tab' }
   play(name)
   if (INK[name]) pulse(...touched, INK[name])
 }
@@ -110,7 +109,7 @@ export function attach(ui, step, paint) {
     queued = true
     requestAnimationFrame(() => { queued = false; paint() })
   }
-  if (isMuted()) ui.deliver(JSON.stringify({ id: 0, status: 0, body: 'muted' }))
+  ui.deliver(JSON.stringify({ id: 0, status: 0, body: `volume${getVolume()}` }))
   return function pump() {
     for (let text = ui.poll(); text; text = ui.poll()) {
       const call = JSON.parse(text)
