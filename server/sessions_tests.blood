@@ -1,0 +1,171 @@
+namespace server
+
+/// Random bytes that differ from one call to the next, unlike `Random.Fixed`.
+layer Random.Counting(move calls: std.sync.Mutex<u64>): std.sys.Random {
+    fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } {
+        let call = calls.with { mut c => { c += 1; c } }
+        std.rand.stream_bytes(call, n)
+    }
+}
+
+const HOUR: u64 = 3_600
+
+fn conf() -> Config {
+    Config { bindery_url: "http://b", port: 1, data_dir: "/data", session_ttl_s: 24 * HOUR, max_books: 20, max_file: 100, max_total: 300 }
+}
+
+fn bindery() -> Option<Bindery> { .Some(Bindery { url: "http://b", key: "k" }) }
+
+/// Bindery with books 1 (`Tome 1.epub`), 2 (another `Tome 1.epub`), 3 (listed, but its file is gone) and 4 (`x.pdf`).
+fn shelf() -> http.ClientStubConfig {
+    let cfg = http.ClientStubConfig.empty()
+    for (id, title, name) in [(1u64, "Un", "Tome 1.epub"), (2, "Deux", "Tome 1.epub"), (3, "Trois", "t.epub"), (4, "Quatre", "x.pdf")] {
+        let book = "{\"id\":$id,\"title\":\"$title\",\"imageUrl\":\"\",\"ebookFilePath\":\"/books/$name\"}"
+        cfg = cfg.with_route(http.StubRoute.text(.Get, .Exact { path: "/api/v1/book/$id" }, 200, book))
+        let xs = "x".repeat(60)
+        if id != 3 { cfg = cfg.with_route(http.StubRoute.text(.Get, .Exact { path: "/api/v1/book/$id/file" }, 200, "PK-$id-$xs")) }
+    }
+    cfg.with_default_reply(.Ok { status: 404 })
+}
+
+fn books(ids: [u64]) -> shared.CreateSession { shared.CreateSession { book_ids: ids.to_vec() } }
+
+fn refusal(c: Config, req: shared.CreateSession) -> Option<SessionError> needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, Turn } {
+    try { let _ = create(c, bindery(), req)?; .None } catch { std.sys.IoError { .. } => .None, e => .Some(e) }
+}
+
+fn held_error(name: str, bytes: [u8]) -> Option<UploadError> needs { std.sys.Fs, std.sys.Random, Turn } {
+    try { let _ = hold_upload(conf(), name, bytes)?; .None } catch { std.sys.IoError { .. } => .None, e => .Some(e) }
+}
+
+fn names_in(dir: str) -> u64 needs { std.sys.Fs } { (std.sys.Fs.list(dir) ?? []).len() }
+
+test "chosen books become a session" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Random.Counting(std.sync.Mutex.new<u64>(0)), Turn.One(std.sync.Semaphore.new(1)), http.Client.Stub(shelf()) } {
+        std.sys.Clock.Test.advance(std.time.seconds(50))
+        let old = create(conf(), bindery(), books([4]))?
+        std.sys.Clock.Test.advance(std.time.seconds(10))
+        let s = create(conf(), bindery(), books([1, 2]))?
+        assert s.id.len() == 32 && s.id != old.id
+        assert s.created_at == 60
+        assert s.files == [SessionFile { id: "0", name: "Tome 1.epub", size: 65 }, SessionFile { id: "1", name: "Tome 1 (2).epub", size: 65 }]
+        assert get(conf(), s.id) == .Some(s.clone())
+        assert list(conf()).map({ x => x.id.clone() }) == [s.id.clone(), old.id.clone()]
+        assert file_path(conf(), s, s.files[1]) == "/data/sessions/${s.id}/files/1.epub"
+        assert std.sys.Fs.read_text(file_path(conf(), s, s.files[1]))?.starts_with("PK-2-")
+    }
+}
+
+test "one failed book leaves no session" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Random.Counting(std.sync.Mutex.new<u64>(0)), Turn.One(std.sync.Semaphore.new(1)), http.Client.Stub(shelf()) } {
+        assert refusal(conf(), books([1, 3])) == .Some(.Book { title: "Trois", reason: "Bindery no longer has its file" })
+        assert refusal(conf(), books([1, 99])) == .Some(.Book { title: "Book 99", reason: "Bindery no longer has it" })
+        let small = conf()
+        small.max_file = 60
+        assert refusal(small, books([1])) == .Some(.Book { title: "Un", reason: "its file is too large" })
+        assert names_in("/data/sessions") == 0
+        // The turn was given back each time.
+        let _ = create(conf(), bindery(), books([1]))?
+    }
+}
+
+test "a session's limits" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Random.Counting(std.sync.Mutex.new<u64>(0)), Turn.One(std.sync.Semaphore.new(1)), http.Client.Stub(shelf()) } {
+        assert refusal(conf(), books([])) == .Some(.Empty)
+        assert refusal(conf(), books(Vec.filled<u64>(21, 1))) == .Some(.TooManyBooks)
+        let no_key = try { let _ = create(conf(), .None, books([1]))?; false } catch { std.sys.IoError { .. } => false, e => e == .NoKey }
+        assert no_key
+        // 4 of 65 bytes fit in 300, and a fifth doesn't.
+        let first = create(conf(), bindery(), books([1, 1, 1]))?
+        assert refusal(conf(), books([1, 1])) == .Some(.Full)
+        let _ = create(conf(), bindery(), books([1]))?
+        assert remove(conf(), first.id)
+        let _ = create(conf(), bindery(), books([1, 1, 1]))?
+        assert list(conf()).len() == 2
+    }
+}
+
+test "sessions end after their time" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Random.Counting(std.sync.Mutex.new<u64>(0)), Turn.One(std.sync.Semaphore.new(1)), http.Client.Stub(shelf()) } {
+        let s = create(conf(), bindery(), books([1]))?
+        std.sys.Clock.Test.advance(std.time.seconds(86_399))
+        assert get(conf(), s.id) != .None && list(conf()).len() == 1
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        assert get(conf(), s.id) == .None && list(conf()).is_empty()
+        assert names_in("/data/sessions") == 1
+        sweep(conf())
+        assert names_in("/data/sessions") == 0
+    }
+}
+
+test "sweeping removes what was left behind, not what is being made" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Random.Counting(std.sync.Mutex.new<u64>(0)), Turn.One(std.sync.Semaphore.new(1)), http.Client.Stub(shelf()) } {
+        let old = "a".repeat(32)
+        let young = "b".repeat(32)
+        for dir in ["sessions/$old", "sessions/$young", "uploads/$old", "uploads/$young"] { std.sys.Fs.make_dir_all("/data/$dir/files")? }
+        std.sys.Clock.Test.advance(std.time.seconds(7_200))
+        for dir in ["sessions/$young", "uploads/$young"] {
+            std.sys.Fs.set_times("/data/$dir", .Omit, .At { value: std.time.Timestamp { ns: (HOUR + 1).to_i64() * 1_000_000_000 } })?
+        }
+        let s = create(conf(), bindery(), books([1]))?
+        sweep(conf())
+        assert !std.sys.Fs.exists("/data/sessions/$old")? && !std.sys.Fs.exists("/data/uploads/$old")?
+        assert std.sys.Fs.exists("/data/sessions/$young")? && std.sys.Fs.exists("/data/uploads/$young")?
+        assert get(conf(), s.id) != .None
+        assert list(conf()).len() == 1
+    }
+}
+
+test "only a session's own id finds or removes it" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Random.Counting(std.sync.Mutex.new<u64>(0)), Turn.One(std.sync.Semaphore.new(1)), http.Client.Stub(shelf()) } {
+        let s = create(conf(), bindery(), books([1]))?
+        std.sys.Fs.make_dir_all("/data/uploads")?
+        for id in ["", ".", "../uploads", "../sessions/${s.id}", s.id.upper(), "${s.id}0", "0".repeat(32)] {
+            assert get(conf(), id) == .None
+            assert !remove(conf(), id)
+        }
+        assert std.sys.Fs.exists("/data/uploads")? && get(conf(), s.id) != .None
+        assert remove(conf(), s.id)
+        assert get(conf(), s.id) == .None && names_in("/data/sessions") == 0
+    }
+}
+
+test "an added file joins its session" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Random.Counting(std.sync.Mutex.new<u64>(0)), Turn.One(std.sync.Semaphore.new(1)), http.Client.Stub(shelf()) } {
+        let u = hold_upload(conf(), "/tmp/Tome 1.epub", b"PK-mine")?
+        assert u.name == "Tome 1.epub"
+        let req = shared.CreateSession { book_ids: [1], upload_ids: [u.id.clone()] }
+        let s = create(conf(), bindery(), req)?
+        assert s.files[1] == SessionFile { id: "1", name: "Tome 1 (2).epub", size: 7 }
+        assert std.sys.Fs.read_text(file_path(conf(), s, s.files[1]))? == "PK-mine"
+        assert names_in("/data/uploads") == 0
+        assert refusal(conf(), req) == .Some(.UnknownUpload)
+        assert refusal(conf(), shared.CreateSession { upload_ids: ["../sessions"] }) == .Some(.UnknownUpload)
+        // Files alone need no key.
+        let alone = hold_upload(conf(), "a.txt", b"hi")?
+        assert create(conf(), .None, shared.CreateSession { upload_ids: [alone.id] })?.files.len() == 1
+    }
+}
+
+test "a book that fails keeps the added files for another try" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Random.Counting(std.sync.Mutex.new<u64>(0)), Turn.One(std.sync.Semaphore.new(1)), http.Client.Stub(shelf()) } {
+        let u = hold_upload(conf(), "a.txt", b"hi")?
+        assert refusal(conf(), shared.CreateSession { book_ids: [3], upload_ids: [u.id.clone()] }) != .None
+        assert create(conf(), bindery(), shared.CreateSession { upload_ids: [u.id.clone()] })?.files.len() == 1
+    }
+}
+
+test "added files are checked" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Random.Counting(std.sync.Mutex.new<u64>(0)), Turn.One(std.sync.Semaphore.new(1)) } {
+        for (name, start) in [("a.epub", "PK"), ("a.CBZ", "PK"), ("a.pdf", "%PDF"), ("a.cbr", "Rar!"), ("a.mobi", "x"), ("a.azw3", "x"), ("a.txt", "x")] {
+            assert held_error(name, std.bytes.of_str(start)) == .None
+        }
+        for name in ["x.exe", "epub", "", "a.epub.sh"] { assert held_error(name, b"PK") == .Some(.Type) }
+        for name in ["a.epub", "a.cbz", "a.pdf", "a.cbr"] { assert held_error(name, b"<html>") == .Some(.Content) }
+        assert held_error("a.txt", Vec.filled<u8>(101, 65)) == .Some(.TooLarge)
+        assert held_error("a.txt", Vec.filled<u8>(100, 65)) == .None
+        assert held_error("a.txt", Vec.filled<u8>(100, 65)) == .None
+        assert held_error("a.txt", Vec.filled<u8>(100, 65)) == .Some(.Full)
+        assert names_in("/data/uploads") == 9
+    }
+}

@@ -1,0 +1,234 @@
+/// Sessions and added files, kept as folders under `DATA_DIR`:
+///
+///     sessions/<id>/session.json      written last, so a folder without it is unfinished
+///     sessions/<id>/files/<n>.<ext>
+///     sessions/<id>/converted/        copies made for one kind of reader
+///     uploads/<id>/{name,file}        added by hand, waiting for their session
+namespace server
+
+/// `id` is the file's place in its session, from `0`.
+@derive(std.Json, Eq, Show)
+pub struct SessionFile { pub id: str, pub name: str, pub size: u64 }
+
+/// `created_at` is in Unix seconds.
+@derive(std.Json, Eq, Show)
+pub struct Session { pub id: str, pub created_at: u64, pub files: Vec<SessionFile> }
+
+@derive(Eq, Show)
+pub enum SessionError {
+    Empty
+    TooManyBooks
+    /// Every session together would pass the total limit.
+    Full
+    Book { title: str, reason: str }
+    UnknownUpload
+    /// Books were chosen, but there is no key for Bindery.
+    NoKey
+}
+
+@derive(Eq, Show, Copy)
+pub enum UploadError { Type, Content, TooLarge, Full }
+
+/// One at a time: whoever adds files holds the turn, so the total limit is checked against files
+/// that nobody else is adding to.
+pub shareable service Turn {
+    fn take()
+    fn give_back()
+}
+
+pub layer Turn.One(move free: std.sync.Semaphore): Turn {
+    fn take() { free.acquire(1) }
+    fn give_back() { free.release(1) }
+}
+
+/// How long an unfinished session or an unused upload is kept.
+priv const LEFTOVER_S: u64 = 3_600
+priv const ID_BYTES: u64 = 16
+
+fn sessions_dir(c: Config) -> str { "${c.data_dir}/sessions" }
+fn uploads_dir(c: Config) -> str { "${c.data_dir}/uploads" }
+
+fn is_id(id: str) -> bool {
+    if id.len() != 2 * ID_BYTES { return false }
+    for b in std.bytes.of_str(id) { if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'f') { return false } }
+    true
+}
+
+fn new_id() -> str needs { std.sys.Random } fails { std.sys.IoError } {
+    let bytes = try { std.sys.Random.bytes(ID_BYTES)? } catch { e => fail std.sys.io_of(e.code, "random") }
+    std.enc.hex_str(bytes)
+}
+
+fn now_s() -> u64 needs { std.sys.Clock } { seconds(std.sys.Clock.wall()) }
+
+/// Whole Unix seconds; a time before 1970 is 0.
+fn seconds(t: std.time.Timestamp) -> u64 { if t.ns < 0 { 0 } else { (t.ns / 1_000_000_000).to_u64() } }
+
+/// The ids in `dir`, each a folder's name.
+fn ids_in(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let ids: Vec<str> = []
+    for e in std.sys.Fs.list(dir) ?? [] { if is_id(e.name) { ids.push(e.name.clone()) } }
+    ids
+}
+
+/// The session `id` as written on disk, ended or not.
+fn read_session(c: Config, id: str) -> Option<Session> needs { std.sys.Fs } {
+    if !is_id(id) { return .None }
+    let text = std.sys.Fs.read_text("${sessions_dir(c)}/$id/session.json") ?? ""
+    try { .Some(std.json.decode<Session>(text)?) } catch { std.json.Bad { .. } => .None }
+}
+
+fn ended(c: Config, s: Session, now: u64) -> bool { now >= (s.created_at.checked_add(c.session_ttl_s) ?? 0) }
+
+pub fn get(c: Config, id: str) -> Option<Session> needs { std.sys.Clock, std.sys.Fs } {
+    let .Some(s) = read_session(c, id) else { return .None }
+    if ended(c, s, now_s()) { .None } else { .Some(s) }
+}
+
+/// Newest first.
+pub fn list(c: Config) -> Vec<Session> needs { std.sys.Clock, std.sys.Fs } {
+    let open: Vec<Session> = []
+    for id in ids_in(sessions_dir(c)) { if get(c, id) is .Some(s) { open.push(s.clone()) } }
+    open.sort_by { a, b => b.created_at.cmp(a.created_at) }
+    open
+}
+
+/// Whether there was a session `id` to remove.
+pub fn remove(c: Config, id: str) -> bool needs { std.sys.Fs } {
+    if read_session(c, id) is .None { return false }
+    try { std.sys.Fs.remove_tree("${sessions_dir(c)}/$id")?; true } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn file_path(c: Config, s: Session, f: SessionFile) -> str { "${sessions_dir(c)}/${s.id}/files/${f.id}.${ext_of(f.name)}" }
+
+/// Bytes in every session and every waiting upload.
+fn used(c: Config) -> u64 needs { std.sys.Fs } {
+    let total: u64 = 0
+    for id in ids_in(sessions_dir(c)) {
+        if read_session(c, id) is .Some(s) { for f in s.files { total += f.size } }
+    }
+    for id in ids_in(uploads_dir(c)) { total += size_of("${uploads_dir(c)}/$id/file") }
+    total
+}
+
+fn size_of(path: str) -> u64 needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0 }
+}
+
+/// `name`, or `name (2)` and so on when `files` already has it.
+fn free_name(files: [SessionFile], name: str) -> str {
+    let (stem, ext) = split_ext(name)
+    let dot = if ext.is_empty() { "" } else { name[stem.len()..name.len()].clone() }
+    let tried = name.clone()
+    let n: u64 = 1
+    while files.any({ f => f.name.lower() == tried.lower() }) {
+        n += 1
+        tried = "$stem ($n)$dot"
+    }
+    tried
+}
+
+/// Copies the chosen books from Bindery, then takes the added files. All of them, or no session.
+pub fn create(c: Config, b: Option<Bindery>, req: shared.CreateSession) -> Session
+    needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, Turn } fails { SessionError, std.sys.IoError } {
+    let count = req.book_ids.len() + req.upload_ids.len()
+    if count == 0 { fail SessionError.Empty }
+    if count > c.max_books { fail SessionError.TooManyBooks }
+    Turn.take()
+    defer Turn.give_back()
+    for id in req.upload_ids { if !is_id(id) || !(std.sys.Fs.exists("${uploads_dir(c)}/$id/name")?) { fail SessionError.UnknownUpload } }
+
+    let id = new_id()?
+    let dir = "${sessions_dir(c)}/$id"
+    std.sys.Fs.make_dir_all("$dir/files")?
+    errdefer std.sys.Fs.remove_tree(dir) ?? ()
+    let s = Session { id, created_at: 0, files: [] }
+    let room = c.max_total.saturating_sub(used(c))
+    for book in req.book_ids {
+        let .Some(lib) = b else { fail SessionError.NoKey }
+        let f = take_book(c, lib, s, book, room)?
+        room -= f.size
+        s.files.push(move f)
+    }
+    for up in req.upload_ids {
+        let from = "${uploads_dir(c)}/$up"
+        let f = SessionFile { id: "${s.files.len()}", name: free_name(s.files, std.sys.Fs.read_text("$from/name") ?? "book"), size: size_of("$from/file") }
+        std.sys.Fs.rename("$from/file", file_path(c, s, f))?
+        std.sys.Fs.remove_tree(from)?
+        s.files.push(move f)
+    }
+    s.created_at = now_s()
+    std.sys.Fs.write_atomic("$dir/session.json", std.bytes.of_str(std.json.encode<Session>(s)))?
+    s
+}
+
+/// Copies one book into the session `s`, in at most `room` bytes.
+fn take_book(c: Config, lib: Bindery, s: Session, book: u64, room: u64) -> SessionFile
+    needs { http.Client, std.sys.Fs } fails { SessionError, std.sys.IoError } {
+    let info = try { lib.file(book)? } catch { e => fail SessionError.Book { title: "Book $book", reason: reason(e, "it") } }
+    let f = SessionFile { id: "${s.files.len()}", name: free_name(s.files, safe_name(info.name)), size: 0 }
+    f.size = try { lib.save(book, file_path(c, s, f), if room < c.max_file { room } else { c.max_file })? } catch {
+        std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
+        e => {
+            if e == .TooLarge && room < c.max_file { fail SessionError.Full }
+            fail SessionError.Book { title: info.title.clone(), reason: reason(e, "its file") }
+        }
+    }
+    f
+}
+
+/// Why Bindery didn't give `what`, to follow a book's title.
+fn reason(e: BinderyError, what: str) -> str {
+    match e {
+        .BadKey => "Bindery refused the key"
+        .Down => "Bindery can't be reached"
+        .Missing => "Bindery no longer has $what"
+        .TooLarge => "$what is too large"
+    }
+}
+
+/// Keeps an added file until its session is created.
+pub fn hold_upload(c: Config, name: str, bytes: [u8]) -> shared.Upload
+    needs { std.sys.Fs, std.sys.Random, Turn } fails { UploadError, std.sys.IoError } {
+    let plain = safe_name(name)
+    let start: Vec<u8> = match ext_of(plain) {
+        "epub" | "cbz" => b"PK".to_vec()
+        "pdf" => b"%PDF".to_vec()
+        "cbr" => b"Rar!".to_vec()
+        "mobi" | "azw3" | "txt" => []
+        _ => fail UploadError.Type
+    }
+    if !starts(bytes, 0, start) { fail UploadError.Content }
+    if bytes.len() > c.max_file { fail UploadError.TooLarge }
+    Turn.take()
+    defer Turn.give_back()
+    if bytes.len() > c.max_total.saturating_sub(used(c)) { fail UploadError.Full }
+    let id = new_id()?
+    let dir = "${uploads_dir(c)}/$id"
+    std.sys.Fs.make_dir_all(dir)?
+    errdefer std.sys.Fs.remove_tree(dir) ?? ()
+    let fd = std.sys.Fs.open("$dir/file", .Truncate)?
+    defer std.sys.Fs.close(move fd) ?? ()
+    std.sys.Fs.write_all(fd, bytes)?
+    std.sys.Fs.write("$dir/name", std.bytes.of_str(plain))?
+    shared.Upload { id, name: plain }
+}
+
+/// Removes ended sessions, and sessions and uploads nobody finished.
+pub fn sweep(c: Config) needs { std.sys.Clock, std.sys.Fs } {
+    let now = now_s()
+    for id in ids_in(sessions_dir(c)) {
+        let dir = "${sessions_dir(c)}/$id"
+        let done = if read_session(c, id) is .Some(s) { ended(c, s, now) } else { left_over(dir, now) }
+        if done { std.sys.Fs.remove_tree(dir) ?? () }
+    }
+    for id in ids_in(uploads_dir(c)) {
+        let dir = "${uploads_dir(c)}/$id"
+        if left_over(dir, now) { std.sys.Fs.remove_tree(dir) ?? () }
+    }
+}
+
+fn left_over(dir: str, now: u64) -> bool needs { std.sys.Fs } {
+    let changed = try { std.sys.Fs.stat(dir)?.modified } catch { std.sys.IoError { .. } => return false }
+    now >= seconds(changed) + LEFTOVER_S
+}
