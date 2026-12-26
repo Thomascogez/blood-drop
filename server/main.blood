@@ -36,13 +36,21 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.WorkerLimitEx
             sweep(c)
             clear_work(c)
             std.sys.Stdio.eprintln("Blood Drop listens on port ${c.port}.")
+            let broken = false
             scope {
                 let workers = fork { pool.run() }
                 provide { http.WorkerLane.FromPool(pool), Ticker.Sweep(c) } {
-                    provide { Exchange.Drop(c.clone()), http.PipeLane.None } { srv.run_on_signals(stop) ?? std.sys.Stdio.eprintln("The server stopped on an error.") }
+                    provide { Exchange.Drop(c.clone()), http.PipeLane.None } { 
+                        srv.run_on_signals(stop) ?? { broken = true }
+                    }
                 }
                 pool.close()
                 workers.join_ok()
+            }
+            // Docker starts it again only when it ends with an error.
+            if broken {
+                std.sys.Stdio.eprintln("The server stopped on an error.")
+                std.sys.Process.exit(1)
             }
         }
     }

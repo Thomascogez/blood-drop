@@ -154,3 +154,14 @@ test "the library page and its files are served" {
         assert http.ClientStubCtrl.request_count() == 0
     }
 }
+
+test "a page asked for with a body is refused" {
+    provide { Bench, Downloads.Live, http.Client.Stub(shelf()) } {
+        provide { Exchange.Drop(conf()) } {
+            for target in ["/", "/join", "/join/x", "/join/x/0/a.epub", "/new/assets/host.js", "/new/api/status", "/new/api/books", "/new/api/covers/1", "/new/api/sessions"] {
+                let r = http.TestServer.new()?.call(http.TestReq.get(target).host("h").body_text("A".repeat(50)))
+                assert r.status == 413
+            }
+        }
+    }
+}

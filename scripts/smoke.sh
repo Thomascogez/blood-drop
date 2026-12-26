@@ -40,9 +40,15 @@ case $kobo in *.kepub.epub) ;; *) fail "Kobo's link is $kobo" ;; esac
 python3 -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; assert any(b"koboSpan" in z.read(n) for n in z.namelist())' "$work/out" || fail "the kepub is broken"
 kindle=$(link Kindle)
 case $kindle in *.mobi) ;; *) fail "Kindle's link is $kindle" ;; esac
+skipped=
+if ! docker exec "$name" prlimit --as=402653184 true > /dev/null 2>&1; then
+    # An emulator like Rosetta needs more than the converter's memory limit for itself.
+    skipped="Kindle conversion NOT tried: this machine emulates $platform"
+else
 [ "$(code -A Kindle "$url$kindle")" = 200 ] || fail "no mobi: $(cat "$work/out")"
 [ "$(dd if="$work/out" bs=1 skip=60 count=8 2> /dev/null)" = BOOKMOBI ] || fail "the mobi is broken"
+fi
 [ "$(docker exec "$name" id -u)" = 1000 ] || fail "it runs as root"
 docker stop -t 5 "$name" > /dev/null
 [ "$(docker inspect -f '{{.State.ExitCode}}' "$name")" = 0 ] || fail "it doesn't stop cleanly"
-echo "ok $image ${platform:-}"
+echo "ok $image ${platform:-}${skipped:+ ($skipped)}"

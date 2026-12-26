@@ -54,18 +54,18 @@ pub layer Downloads.Live: Downloads {
 
 pub layer Exchange.Drop(move c: Config): http.Exchange needs { Benches, Downloads, http.Client, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, Turn } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        b.add_with_plan(.Get, "/", ROOT, .Worker {})?
+        b.add_with_plan(.Get, "/", ROOT, .Worker { max_bytes: .Some(0) })?
         b.add_with_plan(.Get, "/health", HEALTH, .Discard)?
-        b.add_with_plan(.Get, "/join", JOIN, .Worker {})?
-        b.add_with_plan(.Get, "/join/{session}", SESSION, .Worker {})?
-        b.add_with_plan(.Get, "/join/{session}/{file}/{name}", FILE, .Worker {})?
+        b.add_with_plan(.Get, "/join", JOIN, .Worker { max_bytes: .Some(0) })?
+        b.add_with_plan(.Get, "/join/{session}", SESSION, .Worker { max_bytes: .Some(0) })?
+        b.add_with_plan(.Get, "/join/{session}/{file}/{name}", FILE, .Worker { max_bytes: .Some(0) })?
         b.add_with_plan(.Get, "/new", LIBRARY, .Discard)?
-        b.add_with_plan(.Get, "/new/assets/{name}", ASSET, .Worker {})?
-        b.add_with_plan(.Get, "/new/api/status", STATUS, .Worker {})?
+        b.add_with_plan(.Get, "/new/assets/{name}", ASSET, .Worker { max_bytes: .Some(0) })?
+        b.add_with_plan(.Get, "/new/api/status", STATUS, .Worker { max_bytes: .Some(0) })?
         b.add_with_plan(.Post, "/new/api/key", KEY_SAVE, .Worker { max_bytes: .Some(SMALL_BODY) })?
-        b.add_with_plan(.Get, "/new/api/books", BOOKS, .Worker {})?
-        b.add_with_plan(.Get, "/new/api/covers/{id}", COVER, .Worker {})?
-        b.add_with_plan(.Get, "/new/api/sessions", SESSIONS, .Worker {})?
+        b.add_with_plan(.Get, "/new/api/books", BOOKS, .Worker { max_bytes: .Some(0) })?
+        b.add_with_plan(.Get, "/new/api/covers/{id}", COVER, .Worker { max_bytes: .Some(0) })?
+        b.add_with_plan(.Get, "/new/api/sessions", SESSIONS, .Worker { max_bytes: .Some(0) })?
         b.add_with_plan(.Post, "/new/api/sessions", CREATE, .Worker { max_bytes: .Some(SMALL_BODY) })?
         b.add_with_plan(.Delete, "/new/api/sessions/{id}", DELETE, .Worker { max_bytes: .Some(SMALL_BODY) })?
         b.add_with_plan(.Post, "/new/api/uploads", UPLOAD, .Worker {})?

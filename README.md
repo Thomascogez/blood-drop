@@ -52,3 +52,5 @@ DATA_DIR=data BINDERY_URL=http://localhost:8787 dist/blood-drop
 ```
 
 `scripts/smoke.sh IMAGE` tries a built image from end to end, with a stand-in for Bindery.
+
+The Intel image was built and tried on an ARM Mac only. There, Docker's emulator takes more memory than the Kindle converter is allowed, so that step was skipped; the converter alone, without the limit, gave a valid file.

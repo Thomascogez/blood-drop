@@ -85,7 +85,10 @@ fn make(c: Config, from: str, t: Target, to: str)
     let work = "${work_dir(c)}/${new_id()?}"
     std.sys.Fs.make_dir_all(work)?
     defer std.sys.Fs.remove_tree(work) ?? ()
-    let cmd = command_for(c, t, from, work, std.os.linux())
+    // Kindling unpacks beside the book it is given, so it gets one in its own folder.
+    let book = "$work/in.epub"
+    let _ = std.sys.Fs.copy_file(from, book)?
+    let cmd = command_for(c, t, book, work, std.os.linux())
     let out = std.sys.Process.run_status(cmd)?
     let size = size_of(result_in(work, t))
     if out.status != (std.sys.Exit.Code { code: 0 }) || size == 0 { fail ConvertError.Failed }
@@ -95,13 +98,13 @@ fn make(c: Config, from: str, t: Target, to: str)
 
 fn result_in(work: str, t: Target) -> str { if t == .Kepub { "$work/out.kepub.epub" } else { "$work/out.mobi" } }
 
-/// Whether the EPUB at `path` holds no more than `most`, by its own list of contents.
-fn unpacks_within(path: str, most: Bound) -> bool needs { std.sys.Fs } fails { ConvertError, std.sys.IoError } {
+/// Whether the EPUB at `path` holds no more than `most`, by its own list of contents. A list that
+/// can't be read passes: old books have names that aren't UTF-8, and the converters accept them.
+fn unpacks_within(path: str, most: Bound) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     let data = std.sys.Fs.read(path)?
     let opts = zip.Options { max_entries: most.files, max_archive_bytes: data.len(), max_entry_bytes: most.bytes, max_inflated_bytes: most.bytes }
     try { let _ = zip.Archive.from_bytes_with(data, opts)?; true } catch {
-        zip.Error.TooManyEntries { .. } | zip.Error.EntryTooLarge { .. } | zip.Error.AggregateTooLarge { .. } => false
-        _ => fail ConvertError.Failed
+        e => !(e is zip.Error.TooManyEntries { .. } | zip.Error.EntryTooLarge { .. } | zip.Error.AggregateTooLarge { .. })
     }
 }
 
