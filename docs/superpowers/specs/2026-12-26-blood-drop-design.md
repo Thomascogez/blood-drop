@@ -190,27 +190,27 @@ Code layout, exact JSON shapes, visual details, wording, and how background work
 
 ## Look
 
-Chosen by the user on 2026-12-26, after trying a dark blood-lang.org look and a musical instrument: no sound, nothing musical, something lighter, inspired by the LED matrix companion (`~/Developer/te-matrix-clock/companion/web`, its "Manual" look). Reference: `docs/look.png`. The library page is always light.
+Chosen by the user on 2026-12-26 from drawn variants: the spirit of a Teenage Engineering product, light and exact, with no pixels and no dot screen. No sound, nothing musical. It replaces a first version built around an LED dot screen. Reference: `docs/look.png`. The library page is always light.
 
-- **Colours:** paper `#fbfbf9`, text `#111111`, quieter text `#6b6b6b`, field and idle button borders `#cfcfc9`, row rules `#ecece7`, one accent, blood red `#dc1f3a` (pressed `#b3152c`) with white text on it.
-- **Type:** the device's own fonts, no downloads. Sans for titles, monospace for small labels, which are in capitals except authors.
-- **Shape:** square corners, 1 pt rules, no shadows. Only the screen (8 pt) and the switches are rounded.
-- **Header:** "Blood Drop", and on the right "200 BOOKS" or "3 PICKED", over a black rule.
-- **Dot screen:** 32 by 8 round lights on `#0b0b0b`, unlit `#1b1b1b`, with the matrix clock's pixel font. A pixel drop lives on its left. It is decoration: everything it says is also said elsewhere on the page.
-- **Rows:** cover, title, author, and the companion's switch, black when picked. For screen readers the whole row is one switch named by title and author.
-- **Button:** red "DROP 3 BOOKS"; outlined "PICK A BOOK" or "DROPPING" when it can't be pressed.
-- **Reader pages** stay black on white for e-ink, with the same words and square shapes, and no red or dot screen.
+The idea: the reader is drawn on the page, and it is the basket. Its screen shows what will be sent, then what is open, the way the reader's own pages do.
+
+- **Colours:** ground `#ececea`, panel `#dcdcd8`, ink `#161616`, quieter text `#5a5a58`, control borders `#858581`, one accent, blood red `#e4202c` (hover `#cf1722`, pressed `#b01019`), for the button and the drop only. Books without a cover get a flat yellow, blue, white, orange, black or grey one with their title.
+- **Type:** Helvetica where the device has it, otherwise Arial. No downloads. Labels are in lower case, sentences aren't. Words over 20 pt are set closer.
+- **Shape:** 1.5 pt ink lines for the reader, controls are pills, covers have square corners and a soft shadow. Nothing else has a shadow.
+- **Covers:** as many columns as fit, at least two, filling the width. Title on up to two lines, then the author. A picked book leaves a dashed outline with a drop in it. For screen readers each book is one switch named by title and author.
+- **Wide pages** (860 pt, or 640 pt when wider than high): the panel stands on the right, with the reader, a large count, "add a file" and the red button. Low windows get smaller words, and "add a file" moves to the top.
+- **Phones:** the panel lies under the covers, with the reader's top half, the count and a round button. It is low until something is picked or a session is open.
+- **Reader's screen:** picked books, newest first, then added files, then the address to open and the open sessions. Tapping a line takes it out, or deletes the session.
+- **Notices** stand by the button, except a refused key, which is explained at its field.
+- **Reader pages** stay black on white for e-ink, with the same rules and words, and no red.
 - Blood measures text slightly too narrow, so give text boxes a `Fill` or fixed width, never `Hug`.
 
-| When | The screen |
+| When | What moves |
 | --- | --- |
-| Nothing picked | "HELLO" in grey; the drop blinks and looks around every few seconds |
-| Pick a book | The drop chews, and the title crosses the screen once, then "3 IN" |
-| Unpick | The drop glances at the list |
-| Tap the screen | The drop hops |
-| Dropping | The drop falls out of the screen, and "..." shows until the server answers |
-| Session made | It rises back and hops, beside "READY" in green |
-| Something failed | It comes back sad, and the reason is written on the page |
+| Pick a book | Its cover flies over the page into the reader and shrinks to its line there. On a phone the panel rises |
+| Take it out | Its cover grows back into its place |
+| Dropping | The large words say "dropping", and the button can't be pressed |
+| Session made | The large words say "ready", and the session stands on the reader's screen under its address |
+| Something failed | The books stay in, and the reason is written |
 
-- There is no sound anywhere. With reduced motion, titles don't cross the screen and the drop doesn't blink by itself.
-- The screen redraws every 50 ms only while something on it moves.
+With reduced motion everything changes place at once.

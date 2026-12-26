@@ -8,9 +8,11 @@ pub enum Msg {
     /// The search typed as the `n`th has waited long enough.
     Search(u64)
     More
-    /// The first book row to draw.
+    /// The first row of covers to draw.
     Window(u64)
     Toggle(u64)
+    /// This book's cover has reached the reader.
+    Landed(u64)
     PickFile
     DropUpload(str)
     Create
@@ -19,8 +21,6 @@ pub enum Msg {
     SaveKey
     Retry
     Replied(shared.Reply)
-    Poke
-    Tick(u64)
 }
 
 /// What a call was for.
@@ -31,18 +31,6 @@ struct Waiting { id: u64, purpose: Purpose, about: str }
 
 @derive(Eq, Copy)
 enum Outcome { None, Ready, Failed }
-
-/// The drop on the dot screen, and the title crossing it.
-struct Drop {
-    mood: Mood = .Rest
-    age: u64 = 0
-    passing: str = ""
-    shift: i64 = 0
-    /// Only the newest run of frames counts.
-    run: u64 = 0
-    idle: u64 = 0
-    falling: bool = false
-}
 
 pub struct State {
     query: str = ""
@@ -61,6 +49,8 @@ pub struct State {
     trouble: str = ""
 
     picked: Vec<shared.Book> = []
+    /// The book whose cover is on its way to the reader.
+    landing: Option<u64> = .None
     uploads: Vec<shared.Upload> = []
     adding: bool = false
     creating: bool = false
@@ -68,6 +58,8 @@ pub struct State {
     sessions: Vec<shared.SessionSummary> = []
     /// One line above the button: what just happened, or why it didn't.
     notice: str = ""
+    /// Good news for a screen reader. The page shows it as an open session.
+    spoken: str = ""
 
     bindery: str = ""
     reader_url: str = ""
@@ -78,8 +70,6 @@ pub struct State {
     calls: Vec<shared.Call> = []
     waiting: Vec<Waiting> = []
     last_call: u64 = 0
-    drop: Drop = Drop {}
-    reduced: bool = false
 }
 
 @derive(std.Json)
@@ -90,21 +80,16 @@ fn State.ready(s: State) -> bool { s.count() > 0 && !s.creating }
 fn State.needs_key(s: State) -> bool { s.bindery == "no_key" || s.bindery == "bad_key" }
 fn State.has(s: State, book: u64) -> bool { s.picked.any({ b => b.id == book }) }
 
-/// The words on the button.
+/// What a screen reader calls the button.
 fn State.label(s: State) -> str {
     let n = s.count()
-    if s.creating { "DROPPING" } else if n == 0 { "PICK A BOOK" } else if n == 1 { "DROP 1 BOOK" } else { "DROP $n BOOKS" }
+    if s.creating { "Dropping" } else if n == 0 { "Pick a book" } else if n == 1 { "Drop 1 book" } else { "Drop $n books" }
 }
 
-/// The words on the dot screen.
-fn screen_text(s: State) -> str {
+/// The large words above the button.
+fn State.headline(s: State) -> str {
     let n = s.count()
-    if !s.drop.passing.is_empty() { s.drop.passing.clone() }
-    else if s.creating || s.drop.falling { "..." }
-    else if s.outcome == .Ready { "READY" }
-    else if s.outcome == .Failed { "OOPS" }
-    else if n == 0 { "HELLO" }
-    else { "$n IN" }
+    if s.creating { "dropping" } else if n == 1 { "1 book" } else if n > 0 { "$n books" } else if s.outcome == .Ready { "ready" } else { "pick a book" }
 }
 
 /// Queues `call`, which gets its id here. `about` is what its answer will need to know.
@@ -146,55 +131,6 @@ fn refusal(r: shared.Reply) -> str {
     try { std.json.decode<shared.Problem>(r.body)?.message } catch { std.json.Bad { .. } => UNREADABLE.clone() }
 }
 
-fn feel(mut s: State, m: Mood) {
-    s.drop.mood = m
-    s.drop.age = 0
-}
-
-/// Lets `title` cross the screen while the drop chews.
-fn eat(mut s: State, title: str) {
-    if !s.reduced {
-        s.drop.passing = title.clone()
-        s.drop.shift = (WIDE.to_i64() - TEXT_AT)
-    }
-    if !s.drop.falling { feel(mut s, .Eat) }
-}
-
-/// The drop comes back once it has fallen and the server has answered.
-fn come_back(mut s: State) {
-    if s.drop.falling && !s.creating && s.drop.mood == .Gone {
-        s.drop.falling = false
-        feel(mut s, .Rise)
-    }
-}
-
-/// Starts the next run of frames: quick while something moves, one slow wait when nothing does.
-fn wake(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    s.drop.run += 1
-    let moving = !s.drop.passing.is_empty() || s.drop.mood.frames() > 0
-    if s.reduced && !moving { return }
-    cmds.after(std.time.millis(if moving { 50 } else { 2600 }), .Tick(s.drop.run))
-}
-
-fn tick(mut s: State) {
-    if !s.drop.passing.is_empty() {
-        s.drop.shift -= 1
-        if s.drop.shift < -span(s.drop.passing) { s.drop.passing = "" }
-    }
-    s.drop.age += 1
-    let mood = s.drop.mood
-    if mood == .Rest {
-        if s.drop.passing.is_empty() && s.drop.age > 1 {
-            s.drop.idle += 1
-            feel(mut s, match s.drop.idle % 5 { 1 => .Right, 3 => .Left, _ => .Blink })
-        }
-    } else if mood != .Gone && s.drop.age >= mood.frames() {
-        let next: Mood = match mood { .Fall => .Gone, .Rise => if s.outcome == .Failed { .Sad } else { .Glad }, _ => .Rest }
-        feel(mut s, next)
-        come_back(mut s)
-    }
-}
-
 pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match msg {
         .Query(q) => {
@@ -210,18 +146,18 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Toggle(id) => {
             s.notice = ""
             s.outcome = .None
-            s.drop.passing = ""
-            if s.has(id) {
-                s.picked = s.picked.filter { b => b.id != id }
-                if !s.drop.falling { feel(mut s, .Right) }
-            } else if s.has_room() {
+            s.spoken = ""
+            s.landing = .None
+            if s.has(id) { s.picked = s.picked.filter { b => b.id != id } }
+            else if s.has_room() {
                 for b in s.books.clone() { if b.id == id {
-                    eat(mut s, b.title)
                     s.picked.push(b.clone())
+                    s.landing = .Some(id)
+                    cmds.after(std.time.millis(450), .Landed(id))
                 } }
             }
-            wake(mut s, mut cmds)
         }
+        .Landed(id) => if s.landing == .Some(id) { s.landing = .None }
         .PickFile => if !s.adding {
             s.notice = ""
             if s.has_room() {
@@ -239,10 +175,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.creating = true
             s.notice = ""
             s.outcome = .None
-            s.drop.passing = ""
-            s.drop.falling = true
-            feel(mut s, .Fall)
-            wake(mut s, mut cmds)
+            s.spoken = ""
         }
         .Delete(id) => {
             s.notice = ""
@@ -255,19 +188,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.call(.Key, shared.Call { method: "POST", path: "/new/api/key", body: std.json.encode<NewKey>(NewKey { key: s.key.clone() }) }, "")
         }
         .Retry => s.ask_everything()
-        .Replied(r) => {
-            if r.id == 0 { s.ask_everything() } else { replied(mut s, r) }
-            come_back(mut s)
-            wake(mut s, mut cmds)
-        }
-        .Poke => if !s.drop.falling {
-            feel(mut s, .Glad)
-            wake(mut s, mut cmds)
-        }
-        .Tick(run) => if run == s.drop.run {
-            tick(mut s)
-            wake(mut s, mut cmds)
-        }
+        .Replied(r) => if r.id == 0 { s.ask_everything() } else { replied(mut s, r) }
     }
     cmds
 }
@@ -334,7 +255,7 @@ fn replied(mut s: State, r: shared.Reply) {
                 s.sessions = sessions
                 s.picked = []
                 s.uploads = []
-                s.notice = "Ready. On your reader, open ${s.reader_url}"
+                s.spoken = "Ready. On your reader, open ${s.reader_url}"
             }
         }
         .Delete => if ok { s.sessions = s.sessions.filter { x => x.id != about } } else { s.notice = refusal(r) }
@@ -346,7 +267,7 @@ fn replied(mut s: State, r: shared.Reply) {
                     return
                 }
                 s.outcome = .None
-                eat(mut s, u.name)
+            s.spoken = ""
                 s.uploads.push(move u)
             }
         }

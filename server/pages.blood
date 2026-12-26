@@ -70,16 +70,16 @@ pub fn library_page() -> html.Html {
     html"""
     <!DOCTYPE html>
     <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="theme-color" content="#fbfbf9"><title>Blood Drop</title>
+    <meta name="theme-color" content="#ececea"><title>Blood Drop</title>
     <style>
-    html, body { margin: 0; height: 100%; background: #fbfbf9 }
-    #surface { position: fixed; inset: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); max-width: 560px; margin: auto; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent }
+    html, body { margin: 0; height: 100%; background: #ececea }
+    #surface { position: fixed; inset: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent }
     #surface canvas, #access, #access-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
-    :is(#access, #access-overlay) input { background: transparent; border: 0; border-radius: 0; padding: 0 12px; font: 16px system-ui, sans-serif; color: #111; caret-color: #dc1f3a; box-sizing: border-box; outline-offset: -2px }
+    :is(#access, #access-overlay) input { background: transparent; border: 0; border-radius: 22px; padding: 0 18px; font: 16px "Helvetica Neue", Helvetica, Arial, sans-serif; color: #161616; caret-color: #e4202c; box-sizing: border-box; outline-offset: -2px }
     :is(#access, #access-overlay) button { background: none; border: 0; color: transparent }
-    :is(#access, #access-overlay):not(.pointer-focus) :focus-visible { outline: 2px solid #111 !important; outline-offset: -2px !important }
+    :is(#access, #access-overlay):not(.pointer-focus) :focus-visible { outline: 2px solid #161616 !important; outline-offset: 2px !important }
     #surface:focus { outline: none }
-    #error, noscript { position: relative; display: block; margin: 0; padding: 16px; font: 16px system-ui, sans-serif }
+    #error, noscript { position: relative; display: block; margin: 0; padding: 16px; font: 16px "Helvetica Neue", Helvetica, Arial, sans-serif }
     #error[hidden] { display: none }
     </style></head>
     <body><div id="surface" data-capture-scroll="true"><canvas id="back"></canvas><canvas id="labels"></canvas><div id="access"></div></div>

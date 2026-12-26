@@ -16,10 +16,6 @@ test "text is cut only when it must be" {
     assert cut.ends_with("…") && cut.starts_with("Les Misérables, édition") && reach(cut, 16.0) <= 240.0
 }
 
-test "every letter of the monospace is as wide" {
-    assert fit_mono("Émile Zola", 73.0) == "Émile Zola"
-    assert fit_mono("Émile Zola", 72.0) == "Émile Zo…"
-}
 
 test "a paragraph breaks between words" {
     let text = "To show your books, Blood Drop needs your Bindery key."

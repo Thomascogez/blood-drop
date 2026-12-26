@@ -35,18 +35,6 @@ fn fit(text: str, size: f32, room: f32) -> str {
     "${out.trim()}…"
 }
 
-/// `text` in 12 point monospace, cut to fit `room` points.
-fn fit_mono(text: str, room: f32) -> str {
-    let most = (room / 7.3).to_u64()
-    let out = ""
-    let n: u64 = 0
-    for c in text.chars() {
-        n += 1
-        if n < most { out.push_char(c) }
-    }
-    if n <= most { text.clone() } else { "${out.trim()}…" }
-}
-
 /// `text` in lines of at most `room` points, broken between words.
 fn wrap(text: str, size: f32, room: f32) -> Vec<str> {
     let lines: Vec<str> = []

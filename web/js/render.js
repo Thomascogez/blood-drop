@@ -7,13 +7,14 @@ import {
 
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
 
+// blood-drop: Helvetica where the device has it.
 const FACES = {
-  [FACE.regular]: '400 {s}px system-ui,sans-serif',
-  [FACE.medium]: '500 {s}px system-ui,sans-serif',
-  [FACE.semibold]: '600 {s}px system-ui,sans-serif',
-  [FACE.bold]: '700 {s}px system-ui,sans-serif',
+  [FACE.regular]: '400 {s}px "Helvetica Neue",Helvetica,Arial,sans-serif',
+  [FACE.medium]: '500 {s}px "Helvetica Neue",Helvetica,Arial,sans-serif',
+  [FACE.semibold]: '600 {s}px "Helvetica Neue",Helvetica,Arial,sans-serif',
+  [FACE.bold]: '700 {s}px "Helvetica Neue",Helvetica,Arial,sans-serif',
   [FACE.mono]: '400 {s}px ui-monospace,SFMono-Regular,Menlo,monospace',
-  [FACE.light]: '300 {s}px system-ui,sans-serif',
+  [FACE.light]: '300 {s}px "Helvetica Neue",Helvetica,Arial,sans-serif',
   [FACE.tabularMono]: '400 {s}px ui-monospace,SFMono-Regular,Menlo,monospace',
 }
 
@@ -1274,6 +1275,7 @@ function paintRun(ink, r, scale) {
     }
     ink.font = (FACES[face] ?? FACES[0]).replace('{s}', String(size))
     ink.textAlign = ['left', 'center', 'right'][align] ?? 'left'
+    ink.letterSpacing = size > 20 ? `${(-0.035 * size).toFixed(2)}px` : '0px' // blood-drop: large words sit closer
     ink.fillStyle = fill
     const tx = x + (align & 3) * w / 2
     const cy = Math.round((y + h / 2) * scale) / scale
