@@ -151,6 +151,7 @@ The server learns the reader's type when it downloads, not when the session is c
 - The converted file is kept with the session, so a second download is immediate. Two requests for the same file share one conversion.
 - If a conversion fails or runs out of time, the page says so and offers the original file.
 - The tools stay as separate programs, started by the server with a time limit. Book-drop's limits are the starting point: 55 seconds and 512 MB unpacked for kepubify; 256 MB unpacked, 10,000 files inside and 384 MB of memory for kindling. A book over these limits is offered as the original file.
+- Covers survive conversion. A book that doesn't name its cover properly gets it named in the copy given to the converter. A Kindle copy isn't marked as a store book (`--doc-type ebok`), because the Kindle would then replace its cover with Amazon's "No image available". The price: no cover on the lock screen.
 - For Kindle, file names are reduced to plain ASCII, as book-drop does.
 
 ### Adding a file by hand

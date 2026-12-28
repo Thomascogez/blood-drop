@@ -2,7 +2,7 @@
 
 | What | Where | Licence |
 |---|---|---|
-| [Blood](https://github.com/anomalyco/blood) 0.0.23: standard library, `http`, `html`, `ui`, `zip` | compiled in | MIT, Copyright (c) 2026 Anomaly |
+| [Blood](https://github.com/anomalyco/blood) 0.0.23: standard library, `http`, `html`, `ui`, `xml`, `zip` | compiled in | MIT, Copyright (c) 2026 Anomaly |
 | The browser host of Blood's `ui.web`, changed where marked `blood-drop` | `web/js`, except `bridge.js` | MIT, Copyright (c) 2026 Anomaly |
 | [kepubify](https://github.com/pgaskin/kepubify) 5.1.0 | separate program in the image | MIT, Copyright (c) 2017-2026 Patrick Gaskin |
 | [kindling](https://github.com/open-greek/kindling) 0.46.4 | separate program in the image | MIT, Copyright (c) 2026 Open Greek |

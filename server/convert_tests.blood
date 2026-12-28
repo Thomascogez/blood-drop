@@ -15,6 +15,7 @@ layer Process.Fake: std.sys.Process needs { std.sys.Fs } {
         // Kindling unpacks beside the book, and leaves that behind when it is killed.
         std.sys.Fs.write("$source.unpacked", b"x".to_vec())?
         let inside = std.sys.Fs.read(source)?
+        std.sys.Fs.write("/given", inside)?
         let done = std.sys.Output { status: .Code { code: 0 }, stdout: "", stderr: "" }
         if holds(inside, "nothing") { return done }
         std.sys.Fs.write(made, if holds(inside, "empty") { [] } else { b"made".to_vec() })?
@@ -157,5 +158,21 @@ test "the converters don't get the key, and one that hangs or eats memory is sto
     for cmd in [command_for(c, .Kepub, "in.epub", "w", true), command_for(c, .Mobi, "in.epub", "w", true)] {
         assert !std.text.join(cmd.env ?? ["secret"], " ").contains("secret") && cmd.timeout_ns > 0
     }
-    assert command_for(c, .Mobi, "in.epub", "w", true).program == "prlimit"
+    let kindle = command_for(c, .Mobi, "in.epub", "w", true)
+    assert kindle.program == "prlimit"
+    // A book marked as one from the store gets the store's "No image available" for a cover.
+    assert !kindle.args.contains("--doc-type")
+}
+
+test "the converter is given a book that names its cover" {
+    provide { Bench } {
+        let id = put_session(["a.epub"])?
+        let given = book_with("<item id=\"c\" href=\"cover.jpg\" media-type=\"image/jpeg\"/>", "", "")?
+        std.sys.Fs.write("/data/sessions/$id/files/0.epub", given)?
+        if get(conf(), id) is .Some(s) { convert(conf(), s, s.files[0], .Kepub)? }
+        assert (std.sys.Fs.read_text("/runs") ?? "").contains("kepubify")
+        assert with_cover(given, zip.Options.default()) == .Some(std.sys.Fs.read("/given")?)
+        // The session keeps the book as it came.
+        assert std.sys.Fs.read("/data/sessions/$id/files/0.epub")? == given
+    }
 }

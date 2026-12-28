@@ -1,0 +1,133 @@
+/// Naming a book's cover. The converters keep only a cover that the book names as it should, and
+/// many books show one on their first page without naming it, or name it by its address.
+namespace server
+
+/// One file in a book's list. `props` is where the value of its `properties` starts, if it has any,
+/// and `end` is where its last attribute ends.
+struct Item { id: str, path: str, picture: bool, props: Option<u64>, end: u64 }
+
+/// What a book's OPF file says, as far as its cover goes. `named` holds what it calls its cover: an
+/// id, or wrongly an address. `page` is the cover page in its guide, and `first` its first page's id.
+struct Contents { items: Vec<Item>, named: Vec<str>, page: str, first: str, done: bool }
+
+/// The EPUB `data` with its cover named, or `None` when it already is, or no cover is found.
+fn with_cover(data: [u8], opts: zip.Options) -> Option<Vec<u8>> {
+    name_cover(data, opts) ?? .None
+}
+
+fn name_cover(data: [u8], opts: zip.Options) -> Option<Vec<u8>> fails { zip.Error } {
+    let book = zip.Archive.from_bytes_with(data, opts)?
+    let opf_path = first_value(book.bytes("META-INF/container.xml", opts)?, "rootfile", "full-path")
+    let opf = book.bytes(opf_path, opts)?
+    let c = contents(opf, folder(opf_path))
+    if c.done { return .None }
+    let .Some(i) = find_cover(book, c, folder(opf_path), opts) else { return .None }
+    let (at, add) = if c.items[i].props is .Some(p) { (p, "cover-image ") } else { (c.items[i].end, " properties=\"cover-image\"") }
+    let out = opf[0..at].to_vec()
+    for b in std.bytes.of_str(add) { out.push(b) }
+    for b in opf[at..opf.len()] { out.push(b) }
+    book.put(opf_path, out, .Deflated)?
+    .Some(book.to_bytes())
+}
+
+/// The place in `c.items` of the cover: what the book calls so, then what looks like it.
+fn find_cover(book: zip.Archive, c: Contents, dir: str, opts: zip.Options) -> Option<u64> {
+    for n in c.named { if picture_at(c, beside(dir, n)) is .Some(i) { return .Some(i) } }
+    for n in c.named { if only_picture(book, c, path_of(c, n), true, opts) is .Some(i) { return .Some(i) } }
+    if only_picture(book, c, c.page, true, opts) is .Some(i) { return .Some(i) }
+    for i in 0..c.items.len() {
+        let it = c.items[i]
+        if it.picture && (sounds_like_cover(it.id) || sounds_like_cover(last_part(it.path))) { return .Some(i) }
+    }
+    only_picture(book, c, path_of(c, c.first), false, opts)
+}
+
+fn sounds_like_cover(name: str) -> bool {
+    let n = name.lower()
+    n.starts_with("cover") || n.starts_with("couv")
+}
+
+fn picture_at(c: Contents, path: str) -> Option<u64> {
+    for i in 0..c.items.len() { if c.items[i].picture && c.items[i].path == path { return .Some(i) } }
+    .None
+}
+
+fn path_of(c: Contents, id: str) -> str {
+    for it in c.items { if it.id == id { return it.path.clone() } }
+    ""
+}
+
+/// The picture shown by the page at `path`: its first one, or `None` if it has more and may not.
+fn only_picture(book: zip.Archive, c: Contents, path: str, more: bool, opts: zip.Options) -> Option<u64> {
+    let page = book.bytes(path, opts) ?? []
+    let s = xml.Scanner.new()
+    let found: Vec<u64> = []
+    for t in tokens(mut s, page) {
+        let from = if t.named(s.buffer(), "img") { "src" } else if t.named(s.buffer(), "image") { "href" } else { continue }
+        if picture_at(c, beside(folder(path), value(s.buffer(), t, from))) is .Some(i) { found.push(i) }
+    }
+    if found.is_empty() || found.len() > 1 && !more { .None } else { .Some(found[0]) }
+}
+
+fn contents(opf: [u8], dir: str) -> Contents {
+    let s = xml.Scanner.new()
+    let c = Contents { items: [], named: [], page: "", first: "", done: false }
+    for t in tokens(mut s, opf) {
+        let b = s.buffer()
+        if t.named(b, "item") {
+            let props = t.attr(b, "properties")
+            let picture = value(b, t, "media-type").starts_with("image/")
+            if picture && value(b, t, "properties").contains("cover-image") { c.done = true }
+            let last = t.name_end
+            let all = t.attrs(b)
+            while all.next(b) is .Some(a) { last = a.value_end + 1 }
+            c.items.push(Item {
+                id: value(b, t, "id"), path: beside(dir, value(b, t, "href")), picture
+                props: if props is .Some(p) { .Some(p.value_start) } else { .None }, end: last
+            })
+        }
+        else if t.named(b, "meta") && value(b, t, "name") == "cover" { c.named.push(value(b, t, "content")) }
+        else if t.named(b, "itemref") && c.first.is_empty() { c.first = value(b, t, "idref") }
+        else if t.named(b, "reference") && value(b, t, "type").lower() == "cover" && c.page.is_empty() { c.page = beside(dir, value(b, t, "href")) }
+    }
+    for it in c.items { if it.picture && c.named.contains(it.id) { c.done = true } }
+    c
+}
+
+/// The tags in `text`, up to the first mistake in it.
+fn tokens(mut s: xml.Scanner, text: [u8]) -> Vec<xml.Token> {
+    s.push(text)
+    s.finish()
+    let out: Vec<xml.Token> = []
+    while true {
+        let .Token { token } = s.next() ?? xml.Step.Eof else { break }
+        if token.kind == .StartTag || token.kind == .EmptyTag { out.push(token) }
+    }
+    out
+}
+
+/// What the tag `t` gives for `name`, or nothing.
+fn value(buf: [u8], t: xml.Token, name: str) -> str {
+    if t.attr(buf, name) is .Some(a) { a.value(buf) } else { "" }
+}
+
+fn first_value(text: [u8], tag: str, name: str) -> str {
+    let s = xml.Scanner.new()
+    for t in tokens(mut s, text) { if t.named(s.buffer(), tag) { return value(s.buffer(), t, name) } }
+    ""
+}
+
+/// The folder `path` is in, with its `/`, or nothing at the top.
+fn folder(path: str) -> str { path[0..path.len() - last_part(path).len()].clone() }
+
+/// Where the link `href` leads from the folder `dir`, as a path in the book.
+fn beside(dir: str, href: str) -> str {
+    let link = href.split("#")[0].clone()
+    let plain = ""
+    try { std.url.decode_component(link, mut plain)? } catch { std.Malformed { .. } => plain = link }
+    let parts: Vec<str> = []
+    for p in "$dir$plain".split("/") {
+        if p == ".." { let _ = parts.pop() ?? "" } else if p != "." && !p.is_empty() { parts.push(p.clone()) }
+    }
+    std.text.join(parts, "/")
+}

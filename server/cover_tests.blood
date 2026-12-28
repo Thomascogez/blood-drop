@@ -1,0 +1,71 @@
+namespace server
+
+/// An EPUB in the folder `O`, with `items` in its list of files, `meta` in its metadata and `guide`
+/// after its spine. Its first page shows `img/c.jpg`.
+fn book_with(items: str, meta: str, guide: str) -> Vec<u8> fails { zip.Error } {
+    let a = zip.Archive.new()
+    a.put("mimetype", b"application/epub+zip".to_vec(), .Stored)?
+    a.put("META-INF/container.xml", b"<container><rootfiles><rootfile full-path=\"O/b.opf\"/></rootfiles></container>".to_vec(), .Deflated)?
+    let pages = "<item id=\"p1\" href=\"t/p1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"p2\" href=\"t/p2.xhtml\" media-type=\"application/xhtml+xml\"/>"
+    let opf = "<package><metadata>$meta</metadata><manifest>$items$pages</manifest><spine><itemref idref=\"p1\"/><itemref idref=\"p2\"/></spine>$guide</package>"
+    a.put("O/b.opf", std.bytes.of_str(opf), .Deflated)?
+    a.put("O/t/p1.xhtml", b"<html><body><img src=\"../img/c%20d.jpg\"/></body></html>".to_vec(), .Deflated)?
+    a.put("O/t/p2.xhtml", b"<html><body><img src=\"../img/x.jpg\"/><svg><image xlink:href=\"../img/y.jpg\"/></svg></body></html>".to_vec(), .Deflated)?
+    a.to_bytes()
+}
+
+fn picture(id: str, href: str, more: str) -> str { "<item id=\"$id\" href=\"$href\" media-type=\"image/jpeg\"$more/>" }
+
+/// The ids of the files that `epub` names as its cover.
+fn named(epub: [u8]) -> Vec<str> fails { zip.Error } {
+    let out = std.bytes.Bytes.new()
+    for b in zip.Archive.from_bytes(epub)?.bytes("O/b.opf", zip.Options.default())? { out.push_byte(b) }
+    let opf = out.to_str() ?? ""
+    let ids: Vec<str> = []
+    for part in opf.split("<item ") {
+        if part.contains("cover-image") { ids.push(part.split("\"")[1].clone()) }
+    }
+    ids
+}
+
+test "a cover that isn't named is found" {
+    let x = picture("x", "img/x.jpg", "")
+    let y = picture("y", "img/y.jpg", "")
+    let c = picture("c", "img/c%20d.jpg", "")
+    let cases = [
+        ("named by its address", "$y$x", "<meta name=\"cover\" content=\"img/x.jpg\"/>", "", "x")
+        ("named by its page", "$y$x", "<meta name=\"cover\" content=\"p2\"/>", "", "x")
+        ("its page is in the guide", "$y$x", "", "<guide><reference type=\"cover\" href=\"t/p2.xhtml#top\"/></guide>", "x")
+        ("by its id", "$x${picture("Cover-1", "img/y.jpg", "")}", "", "", "Cover-1")
+        ("by its file's name", "$x${picture("y", "img/couverture.jpg", "")}", "", "", "y")
+        ("on the first page", "$x$y$c", "", "", "c")
+        ("has other properties", "$x${picture("cover", "img/y.jpg", " properties=\"svg\"")}", "", "", "cover")
+    ]
+    for (why, items, meta, guide, want) in cases {
+        let .Some(book) = with_cover(book_with(items, meta, guide)?, zip.Options.default()) else { assert "not found" == why; return }
+        assert "$why: ${std.text.join(named(book)?, " ")}" == "$why: $want"
+    }
+}
+
+test "a book is left alone when its cover is named, or there is nothing to name" {
+    let x = picture("cover", "img/x.jpg", "")
+    for given in [
+        book_with("$x${picture("y", "img/y.jpg", " properties=\"cover-image\"")}", "", "")?
+        book_with("$x${picture("y", "img/y.jpg", "")}", "<meta content=\"y\" name=\"cover\"/>", "")?
+        book_with(picture("x", "img/x.jpg", ""), "", "")?
+        epub(["a.html"])?
+        b"PK, but not really".to_vec()
+    ] { assert with_cover(given, zip.Options.default()) == .None }
+}
+
+test "naming the cover changes nothing else in the book" {
+    let given = book_with(picture("cover", "img/x.jpg", ""), "", "")?
+    let .Some(made) = with_cover(given, zip.Options.default()) else { assert "not found" == ""; return }
+    let before = zip.Archive.from_bytes(given)?.into_entries()
+    let after = zip.Archive.from_bytes(made)?.into_entries()
+    assert after.len() == before.len()
+    for i in 0..before.len() {
+        assert after[i].path == before[i].path && after[i].method == before[i].method
+        if before[i].path != "O/b.opf" { assert after[i].raw_compressed == before[i].raw_compressed }
+    }
+}

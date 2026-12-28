@@ -7,6 +7,7 @@ The address is the same everywhere: an e-reader is recognised by its browser and
 Kindles don't know addresses that end in `.local`. Use the name your router gives the server, such as `http://umbrel.lan:3002`, or its IP address. The library page looks for such a name and shows it.
 
 - Kobo gets EPUBs as `.kepub.epub`, and Kindle as `.mobi`. If a book can't be converted, the reader is offered the original.
+- Covers are kept, even when a book shows one without naming it as its cover.
 - You can also add a file by hand: EPUB, MOBI, AZW3, PDF, CBZ, CBR or TXT.
 - A book disappears from the reader's page after 24 hours, or when you take it off.
 - You can share books with someone outside your network: see below.
